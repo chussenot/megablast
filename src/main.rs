@@ -1,11 +1,10 @@
 //! Window/event loop wiring only (cloned from arkanoid's `main.rs`; see
 //! docs/megablast.md Architecture). Owner: bootstrap -- fixed for the
 //! whole build; no wave task edits this file.
-
-mod events;
-mod game;
-mod levels;
-mod render;
+//!
+//! A thin binary over the `megablast` library crate (`src/lib.rs`), which
+//! owns the simulation and renderer so the headless studio tools in
+//! `src/bin/` drive exactly the same code (see docs/TOOLING.md).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,14 +16,13 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use game::{Game, Input};
-use render::{RenderState, Renderer};
+use megablast::events;
+use megablast::game::{Game, Input};
+use megablast::render::{RenderState, Renderer};
+use megablast::FIXED_DT;
 
 const LOGICAL_WIDTH: u32 = 600;
 const LOGICAL_HEIGHT: u32 = 800;
-
-/// Fixed simulation tick rate, independent of the display's refresh rate.
-const FIXED_DT: f32 = 1.0 / 120.0;
 
 /// Cap on ticks run per frame -- avoids the "spiral of death" after a
 /// long stall (window drag, debugger pause) by dropping the extra time
