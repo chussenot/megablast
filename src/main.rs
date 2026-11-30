@@ -44,39 +44,41 @@ usage: megablast [--autoplay] [--seed N] [--skill novice|average|expert]
 
   --autoplay          the autopilot bot plays (keyboard input is ignored)
   --seed N            seed the game (and bot) for a reproducible run
-  --skill S           autopilot skill (default expert)
+  --skill S           autopilot skill with --autoplay (default expert)
   --exit-after S      quit after S wall-clock seconds and print the fps
   --max-fps N         cap rendering at N frames/s (for displays without vsync,
-                      e.g. Xvfb, where juice timing assumes ~60 fps)
+                      e.g. Xvfb, where juice timing assumes ~60 fps; 0 = off)
 
-environment: MEGABLAST_AUTOPLAY=1|novice|average|expert, MEGABLAST_SEED=N,
+environment: MEGABLAST_AUTOPLAY=0|1|novice|average|expert, MEGABLAST_SEED=N,
 MEGABLAST_EXIT_AFTER=S, MEGABLAST_MAX_FPS=N (command-line flags win)";
 
 /// Command-line / environment options for live playtests.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 struct Options {
     autoplay: Option<Skill>,
     seed: Option<u64>,
-    exit_after: Option<f64>,
-    max_fps: Option<f64>,
+    exit_after: Option<Duration>,
+    /// `--max-fps` as the minimum time between frames (`None` = uncapped).
+    frame_period: Option<Duration>,
 }
 
 impl Options {
-    fn parse(args: &[String]) -> Result<Options, String> {
+    /// Parses `args` (without the program name) over the `MEGABLAST_*`
+    /// variables `env` returns; flags win. `Err("")` means `--help`.
+    fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Options, String> {
         let mut o = Options::default();
-        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        if let Some(v) = env("MEGABLAST_AUTOPLAY").filter(|v| v != "0") {
-            o.autoplay = Some(v.parse().unwrap_or(Skill::Expert));
+        let env = |k: &str| env(k).filter(|v| !v.is_empty());
+        if let Some(v) = env("MEGABLAST_AUTOPLAY") {
+            o.autoplay = autoplay_env(&v)?;
         }
         if let Some(v) = env("MEGABLAST_SEED") {
             o.seed = Some(num(&v, "MEGABLAST_SEED")?);
         }
         if let Some(v) = env("MEGABLAST_EXIT_AFTER") {
-            o.exit_after = Some(num(&v, "MEGABLAST_EXIT_AFTER")?);
+            o.exit_after = Some(seconds(&v, "MEGABLAST_EXIT_AFTER")?);
         }
         if let Some(v) = env("MEGABLAST_MAX_FPS") {
-            let fps: f64 = num(&v, "MEGABLAST_MAX_FPS")?;
-            o.max_fps = (fps > 0.0).then_some(fps);
+            o.frame_period = frame_period(&v, "MEGABLAST_MAX_FPS")?;
         }
         let mut skill = None;
         let mut it = args.iter();
@@ -90,18 +92,18 @@ impl Options {
                 "--autoplay" => o.autoplay = Some(o.autoplay.unwrap_or(Skill::Expert)),
                 "--seed" => o.seed = Some(num(&value("--seed")?, "--seed")?),
                 "--skill" => skill = Some(value("--skill")?.parse::<Skill>()?),
-                "--max-fps" => {
-                    let fps: f64 = num(&value("--max-fps")?, "--max-fps")?;
-                    o.max_fps = (fps > 0.0).then_some(fps);
-                }
+                "--max-fps" => o.frame_period = frame_period(&value("--max-fps")?, "--max-fps")?,
                 "--exit-after" => {
-                    o.exit_after = Some(num(&value("--exit-after")?, "--exit-after")?)
+                    o.exit_after = Some(seconds(&value("--exit-after")?, "--exit-after")?)
                 }
                 "-h" | "--help" => return Err(String::new()),
                 other => return Err(format!("unknown argument '{other}'")),
             }
         }
-        if let (Some(s), Some(_)) = (skill, o.autoplay) {
+        if let Some(s) = skill {
+            if o.autoplay.is_none() {
+                return Err("--skill only applies with --autoplay (or MEGABLAST_AUTOPLAY)".into());
+            }
             o.autoplay = Some(s);
         }
         Ok(o)
@@ -111,6 +113,38 @@ impl Options {
 fn num<T: std::str::FromStr>(s: &str, name: &str) -> Result<T, String> {
     s.parse()
         .map_err(|_| format!("{name}: '{s}' is not a valid number"))
+}
+
+/// `MEGABLAST_AUTOPLAY`: off (`0`/`false`/`no`/`off`), on at the default
+/// skill (`1`/`true`/`yes`/`on`), or a skill name. Anything else is an
+/// error rather than silently turning the bot on.
+fn autoplay_env(v: &str) -> Result<Option<Skill>, String> {
+    match v.to_ascii_lowercase().as_str() {
+        "0" | "false" | "no" | "off" => Ok(None),
+        "1" | "true" | "yes" | "on" => Ok(Some(Skill::Expert)),
+        other => other
+            .parse()
+            .map(Some)
+            .map_err(|e| format!("MEGABLAST_AUTOPLAY: {e}")),
+    }
+}
+
+/// A non-negative, finite number of seconds (`Duration` panics otherwise).
+fn seconds(s: &str, name: &str) -> Result<Duration, String> {
+    Duration::try_from_secs_f64(num(s, name)?)
+        .map_err(|_| format!("{name}: '{s}' is not a valid number of seconds"))
+}
+
+/// `--max-fps N` as a frame period; `N <= 0` means uncapped (the live
+/// script's `-f 0`).
+fn frame_period(s: &str, name: &str) -> Result<Option<Duration>, String> {
+    let fps: f64 = num(s, name)?;
+    if fps.is_nan() || fps <= 0.0 {
+        return Ok(None);
+    }
+    Duration::try_from_secs_f64(1.0 / fps)
+        .map(Some)
+        .map_err(|_| format!("{name}: '{s}' is not a usable frame rate"))
 }
 
 /// Frame-rate bookkeeping for `--exit-after` / autoplay reports.
@@ -160,10 +194,8 @@ impl App {
             render_alpha: 0.0,
             frame_events: Vec::new(),
             autopilot,
-            exit_after: options.exit_after.map(Duration::from_secs_f64),
-            frame_period: options
-                .max_fps
-                .map(|fps| Duration::from_secs_f64(1.0 / fps)),
+            exit_after: options.exit_after,
+            frame_period: options.frame_period,
             next_frame: Instant::now(),
             stats: Stats {
                 started: Instant::now(),
@@ -362,7 +394,7 @@ impl App {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let options = match Options::parse(&args) {
+    let options = match Options::parse(&args, |k| std::env::var(k).ok()) {
         Ok(o) => o,
         Err(e) if e.is_empty() => {
             println!("{USAGE}");
@@ -379,4 +411,97 @@ fn main() -> ExitCode {
         .run_app(&mut app)
         .expect("event loop terminated with an error");
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str], env: &[(&str, &str)]) -> Result<Options, String> {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        Options::parse(&args, |k| {
+            env.iter()
+                .find(|(name, _)| *name == k)
+                .map(|(_, v)| v.to_string())
+        })
+    }
+
+    #[test]
+    fn no_flags_and_no_environment_is_the_plain_game() {
+        assert_eq!(parse(&[], &[]), Ok(Options::default()));
+    }
+
+    #[test]
+    fn autoplay_flags_parse() {
+        let o = parse(
+            &[
+                "--skill",
+                "novice",
+                "--autoplay",
+                "--seed",
+                "7",
+                "--exit-after",
+                "2.5",
+                "--max-fps",
+                "60",
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(o.autoplay, Some(Skill::Novice));
+        assert_eq!(o.seed, Some(7));
+        assert_eq!(o.exit_after, Some(Duration::from_millis(2500)));
+        assert_eq!(o.frame_period, Some(Duration::from_secs_f64(1.0 / 60.0)));
+        assert_eq!(
+            parse(&["--autoplay", "--max-fps", "0"], &[])
+                .unwrap()
+                .frame_period,
+            None,
+            "0 = uncapped (playtest-live.sh -f 0)"
+        );
+    }
+
+    #[test]
+    fn out_of_range_numbers_are_usage_errors_not_panics() {
+        for args in [
+            &["--exit-after", "-1"][..],
+            &["--exit-after", "nan"],
+            &["--exit-after", "inf"],
+            &["--max-fps", "1e-320"],
+        ] {
+            assert!(parse(args, &[]).is_err(), "{args:?}");
+        }
+        assert!(parse(&[], &[("MEGABLAST_EXIT_AFTER", "-3")]).is_err());
+    }
+
+    #[test]
+    fn autoplay_environment_values() {
+        for off in ["0", "false", "No", "off", ""] {
+            assert_eq!(
+                parse(&[], &[("MEGABLAST_AUTOPLAY", off)]).unwrap().autoplay,
+                None,
+                "{off:?}"
+            );
+        }
+        for (v, skill) in [
+            ("1", Skill::Expert),
+            ("true", Skill::Expert),
+            ("average", Skill::Average),
+        ] {
+            assert_eq!(
+                parse(&[], &[("MEGABLAST_AUTOPLAY", v)]).unwrap().autoplay,
+                Some(skill),
+                "{v:?}"
+            );
+        }
+        assert!(parse(&[], &[("MEGABLAST_AUTOPLAY", "godlike")]).is_err());
+        // Flags win over the environment.
+        let o = parse(&["--skill", "novice"], &[("MEGABLAST_AUTOPLAY", "expert")]).unwrap();
+        assert_eq!(o.autoplay, Some(Skill::Novice));
+    }
+
+    #[test]
+    fn skill_without_autoplay_is_rejected() {
+        assert!(parse(&["--skill", "expert"], &[]).is_err());
+    }
 }
