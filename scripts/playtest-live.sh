@@ -45,6 +45,15 @@ while getopts "t:s:k:o:r:f:e:nh" opt; do
         *) exit 2 ;;
     esac
 done
+# Validate before starting anything: bash arithmetic on "-t 2.5" fails
+# half-way through, after Xvfb is already up.
+whole() { [[ $2 =~ ^[0-9]+$ ]] || { echo "playtest-live: $1 needs a whole number, got '$2'" >&2; exit 2; }; }
+whole -t "$DURATION"
+whole -s "$SEED"
+whole -r "$FPS"
+whole -e "$EVERY"
+[[ $MAXFPS =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "playtest-live: -f needs a number, got '$MAXFPS'" >&2; exit 2; }
+(( DURATION > 0 && FPS > 0 )) || { echo "playtest-live: -t and -r must be at least 1" >&2; exit 2; }
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
