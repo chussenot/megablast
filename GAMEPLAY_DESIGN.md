@@ -1175,6 +1175,30 @@ These replace v1's `LevelCleared` (now `SectorCleared`), `BossHit` (now `BossDam
 `BossPatternChanged` (now `BossPattern`). The draft's `BossSpawned` is folded into `BossWarning`
 (the entrance now runs under the WARNING), and `ShopCursorMoved` into `MenuMoved`.
 
+
+### 14.2 Contract additions requested by Art (director-approved, additive)
+
+Approved from ART_DIRECTION.md §9.2. Implement with the step that owns the data;
+all are additive to the frozen contract.
+
+| # | Addition | Owner step |
+|---|---|---|
+| 1 | Tick-stamped events: the frame loop collects `Vec<(u64, GameEvent)>` stamped with `world_ticks` | 0–2 |
+| 2 | `Game.world_ticks: u64`, advancing only on unpaused, non-hitstop ticks | 0–2 |
+| 3 | `BulletsCancelled` carries `positions: Vec<(f32, f32, BulletKind)>` (≤ 300) for cancel pops | 6 |
+| 4 | `Pickup` exposes `id, age, vx, vy, prev_x, prev_y, from: Option<BulletKind>` | 6 / 10 |
+| 5 | `prev_x/prev_y` on `Boss`, `Part` and `Drone`; `Beam` exposes its previous `x0, y0, angle` | 4 / 8 / 12 |
+| 6 | `Enemy.age` (ticks since spawn) | 7 |
+| 7 | `EnemyDied.facing` (radians) to orient the vector shatter | 7 |
+| 8 | `telegraph_prims: Vec<TelegraphPrim { kind: Line \| Tick \| Bracket \| Arc, a, b, progress }>` in world coordinates, emitted by the pattern code (geometry only; styling stays in render; the fairness tests assert on the same data) | 7–8 |
+| 9 | The Heavy's fuse and 160 px burst distance as `pub const`s | 8 |
+| 10 | `hint: Option<(Hint, u32 ticks)>`, cleared when the hinted action is performed | 13 |
+| 11 | `Player.bank_ticks: i8` in [−10, 10], stepping by 1 per tick toward the held horizontal direction (toward 0 when none) | 3 |
+| 12 | Game Over cursor starts on RETRY; after RESUME the sim stays frozen for 48 ticks (0.4 s) while the scrim fades | 2 |
+| 13 | Menu item "EFFECTS: FULL / REDUCED" in Title and Pause, exposed in `MenuView` and readable by render (env `MEGABLAST_REDUCE_MOTION=1` forces REDUCED) | 2 |
+
+(The Sapper fuse request is dropped: the Sapper was cut.)
+
 ---
 
 ## 15. Implementation order (each step leaves the build green)
