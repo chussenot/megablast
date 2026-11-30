@@ -13,3 +13,7 @@
 # EXCEPT the append-only event log, which is history and belongs in git.
 .pact/*
 !.pact/events.jsonl
+
+# Default output directories of the studio tools (docs/TOOLING.md).
+/snapshots
+/playtest-out

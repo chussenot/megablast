@@ -6,7 +6,11 @@
 //! pipeline: one shared unit-quad vertex buffer, one instance buffer of
 //! `QuadInstance { center, half_size, color }`, one WGSL shader, sRGB
 //! surface format; same glyphon text plumbing: `FontSystem`/`SwashCache`/
-//! `TextAtlas`/`TextRenderer`/`Viewport`). `frame_events` drives Wave 5
+//! `TextAtlas`/`TextRenderer`/`Viewport`). Frames are drawn into a
+//! `FrameTarget` (any texture view in `Renderer::format()`): the window's
+//! swapchain image via `Renderer::render`, or an offscreen texture via
+//! `Renderer::render_to` + `offscreen::OffscreenTarget` (headless tools,
+//! `Renderer::new_headless`). `frame_events` drives Wave 5
 //! `juice-fx`: muzzle flash and enemy-death bursts (`sprites::build`), HP
 //! bar flash (`hud::build`), and screen shake (`Renderer::shake_timer`,
 //! applied as a shared per-frame offset on every instance below).
@@ -15,6 +19,7 @@
 
 mod background;
 mod hud;
+pub mod offscreen;
 mod sprites;
 
 use std::future::Future;
@@ -258,28 +263,61 @@ pub(super) fn make_line_buffer(
 /// Builds one `TextArea` covering the whole surface horizontally at
 /// `(left, top)`, uniformly colored `color` -- every HUD text element is a
 /// single independently-positioned line/block, so they all share this one
-/// shape (same as arkanoid's `text_area`).
-fn text_area(buffer: &TextBuffer, left: f32, top: f32, color: glyphon::Color) -> TextArea<'_> {
+/// shape (same as arkanoid's `text_area`). `scale` is the target's
+/// physical-pixels-per-logical-pixel, so HUD text keeps its size relative
+/// to the playfield on a 2x snapshot or a HiDPI window (1.0 at 600x800).
+fn text_area(
+    buffer: &TextBuffer,
+    left: f32,
+    top: f32,
+    scale: f32,
+    color: glyphon::Color,
+) -> TextArea<'_> {
     TextArea {
         buffer,
         left,
         top,
-        scale: 1.0,
+        scale,
         bounds: TextBounds::default(),
         default_color: color,
         custom_glyphs: &[],
     }
 }
 
-/// Owns the wgpu instance-derived state for one window: the
-/// adapter-negotiated device/queue, the surface configured to present to
-/// that window, the one shared quad pipeline, and the starfield's fixed
-/// star layout.
-pub struct Renderer {
+/// Where one frame is drawn: any texture view in [`Renderer::format`],
+/// plus its size in physical pixels. The window's swapchain image is one
+/// such target (`Renderer::render`); an offscreen texture is another
+/// (`offscreen::OffscreenTarget`, used by the `snapshot` tool). The quad
+/// shader maps the 600x800 playfield onto whatever size this is.
+#[derive(Debug, Clone, Copy)]
+pub struct FrameTarget<'a> {
+    pub view: &'a wgpu::TextureView,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The windowed renderer's presentation surface and its configuration.
+struct SurfaceTarget {
     surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+}
+
+/// Owns the wgpu device-derived state: the adapter-negotiated
+/// device/queue, the one shared quad pipeline (compiled for one color
+/// `format`), glyphon's text state, the starfield's fixed star layout and
+/// the juice-fx state that persists across frames -- plus, for the
+/// windowed game only, the surface it presents to.
+pub struct Renderer {
+    /// `Some` for the windowed game (`Renderer::new`), `None` for a
+    /// headless renderer (`Renderer::new_headless`).
+    surface: Option<SurfaceTarget>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
+    /// Which GPU (or software rasterizer) this renderer ended up on.
+    adapter_info: wgpu::AdapterInfo,
+    /// Color format every `FrameTarget` must use (the pipeline and the
+    /// glyph atlas are compiled for it).
+    format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     quad_vertex_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
@@ -301,29 +339,58 @@ pub struct Renderer {
     death_particles: Vec<sprites::DeathParticle>,
 }
 
+/// Options for [`Renderer::new_headless`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeadlessOptions {
+    /// Ask wgpu for a software ("fallback") adapter only -- e.g. lavapipe
+    /// on a box with no GPU. When `false`, any adapter is accepted and a
+    /// fallback adapter is still tried if none is found.
+    pub force_fallback_adapter: bool,
+}
+
+/// Color format of every headless renderer's targets: 8-bit sRGB RGBA,
+/// i.e. exactly the bytes a PNG wants.
+pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// Background clear color shared by the windowed game and the snapshot
+/// tool (moved here from `main.rs` so both draw the same frame).
+pub const CLEAR_COLOR: wgpu::Color = wgpu::Color {
+    r: 0.02,
+    g: 0.02,
+    b: 0.05,
+    a: 1.0,
+};
+
 impl Renderer {
     /// Negotiates an adapter/device for `window` and configures its
     /// surface (sRGB format, vsync-on present mode). Blocks on
     /// adapter/device acquisition -- this only runs once at startup, so
-    /// synchronous is simplest.
+    /// synchronous is simplest. Panics where [`Renderer::try_new`] errs.
     pub fn new(window: Arc<Window>) -> Self {
+        Self::try_new(window).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// [`Renderer::new`], but a machine with no usable GPU/driver is an
+    /// `Err` with a readable message instead of a panic (the game's
+    /// `main` reports it and exits non-zero).
+    pub fn try_new(window: Arc<Window>) -> Result<Self, String> {
         let size = window.inner_size();
         let instance = wgpu::Instance::default();
         let surface = instance
             .create_surface(window)
-            .expect("failed to create wgpu surface");
+            .map_err(|e| format!("failed to create wgpu surface: {e}"))?;
 
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             ..Default::default()
         }))
-        .expect("failed to find a compatible wgpu adapter");
+        .map_err(|e| format!("failed to find a compatible wgpu adapter: {e}"))?;
 
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("megablast device"),
             ..Default::default()
         }))
-        .expect("failed to request wgpu device");
+        .map_err(|e| format!("failed to request wgpu device: {e}"))?;
 
         let caps = surface.get_capabilities(&adapter);
         // sRGB per spec; fall back to the adapter's top preference if it
@@ -356,6 +423,59 @@ impl Renderer {
         };
         surface.configure(&device, &config);
 
+        Ok(Self::with_device(
+            device,
+            queue,
+            adapter.get_info(),
+            format,
+            Some(SurfaceTarget { surface, config }),
+        ))
+    }
+
+    /// A renderer with no window or surface, drawing into caller-provided
+    /// [`FrameTarget`]s in [`HEADLESS_FORMAT`] (see `offscreen`). Picks
+    /// any adapter (a real GPU if present), falling back to a software
+    /// adapter such as lavapipe; `options.force_fallback_adapter` skips
+    /// straight to the software one.
+    pub fn new_headless(options: HeadlessOptions) -> Result<Self, String> {
+        let instance = wgpu::Instance::default();
+        let request = |force_fallback_adapter: bool| {
+            block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                force_fallback_adapter,
+                compatible_surface: None,
+                ..Default::default()
+            }))
+        };
+        let adapter = if options.force_fallback_adapter {
+            request(true)
+        } else {
+            request(false).or_else(|_| request(true))
+        }
+        .map_err(|e| format!("no wgpu adapter available for headless rendering: {e}"))?;
+
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("megablast headless device"),
+            ..Default::default()
+        }))
+        .map_err(|e| format!("failed to request a wgpu device: {e}"))?;
+
+        Ok(Self::with_device(
+            device,
+            queue,
+            adapter.get_info(),
+            HEADLESS_FORMAT,
+            None,
+        ))
+    }
+
+    /// Shared construction: pipeline, buffers and text state for `format`.
+    fn with_device(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        adapter_info: wgpu::AdapterInfo,
+        format: wgpu::TextureFormat,
+        surface: Option<SurfaceTarget>,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("quad shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER_SRC.into()),
@@ -397,7 +517,7 @@ impl Renderer {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
+                    format,
                     // Alpha blending, not `REPLACE`: every quad drawn so
                     // far has alpha 1.0, so blending produces the exact
                     // same pixels `REPLACE` would -- but it's what a
@@ -418,7 +538,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX,
         });
         // Written fresh every frame via `queue.write_buffer` in
-        // `render()`, so no initial contents -- just reserve room for
+        // `render_to()`, so no initial contents -- just reserve room for
         // MAX_QUADS.
         let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("quad instances"),
@@ -435,7 +555,7 @@ impl Renderer {
         let swash_cache = SwashCache::new();
         let text_cache = TextCache::new(&device);
         let viewport = Viewport::new(&device, &text_cache);
-        let mut atlas = TextAtlas::new(&device, &queue, &text_cache, config.format);
+        let mut atlas = TextAtlas::new(&device, &queue, &text_cache, format);
         let text_renderer =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
 
@@ -443,7 +563,8 @@ impl Renderer {
             surface,
             device,
             queue,
-            config,
+            adapter_info,
+            format,
             pipeline,
             quad_vertex_buffer,
             instance_buffer,
@@ -458,7 +579,25 @@ impl Renderer {
         }
     }
 
-    /// Reconfigures the surface after a window resize.
+    /// The adapter (GPU, or a software one such as lavapipe) in use.
+    pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
+        &self.adapter_info
+    }
+
+    /// The color format every [`FrameTarget`] must be in.
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// Reconfigures the surface after a window resize (no-op headless).
     ///
     /// A zero-area size (window minimized) is skipped: wgpu forbids
     /// configuring to zero, and there is nothing to render to anyway.
@@ -469,29 +608,34 @@ impl Renderer {
         if new_size.width == 0 || new_size.height == 0 {
             return;
         }
-        self.config.width = new_size.width;
-        self.config.height = new_size.height;
-        self.surface.configure(&self.device, &self.config);
+        if let Some(target) = &mut self.surface {
+            target.config.width = new_size.width;
+            target.config.height = new_size.height;
+            target.surface.configure(&self.device, &target.config);
+        }
     }
 
-    /// Maps a point in the logical 600x800 playfield to the physical
-    /// surface pixel space glyphon's `Viewport`/`TextArea` operate in,
-    /// using the same non-uniform stretch the quad vertex shader already
-    /// applies to every other quad (see `SHADER_SRC`) -- keeps HUD text
-    /// aligned with the quads at whatever size the window's been resized
-    /// to (same limitation `resize` documents: true aspect-preserving
-    /// letterboxing is a later milestone).
-    pub(super) fn to_physical(&self, x: f32, y: f32) -> (f32, f32) {
-        (
-            x / PLAYFIELD_WIDTH * self.config.width as f32,
-            y / PLAYFIELD_HEIGHT * self.config.height as f32,
-        )
+    /// Advances the juice-fx state that outlives a frame by one display
+    /// frame, from that frame's events: a boss hit (re)arms the shake
+    /// timer, an enemy death spawns a burst of shrinking fragments, and
+    /// both decay by `APPROX_FRAME_DT`. `render_to` calls this itself;
+    /// call it directly for frames you simulate but don't draw (the
+    /// snapshot tool does, so its stills show the same effects the live
+    /// loop would at that moment).
+    pub fn advance_effects(&mut self, frame_events: &[GameEvent]) {
+        apply_juice_events(
+            frame_events,
+            &mut self.shake_timer,
+            &mut self.death_particles,
+        );
+        self.shake_timer = (self.shake_timer - APPROX_FRAME_DT).max(0.0);
+        sprites::decay_death_particles(&mut self.death_particles, APPROX_FRAME_DT);
     }
 
-    /// Clears the surface to `clear_color`, then draws the starfield
-    /// background, entities (ship/enemies/shots/HUD quads) and HUD text
-    /// as instances of the shared quad pipeline plus one glyphon pass --
-    /// exactly 3 draw calls (background, entities, text).
+    /// Draws one frame into the window's surface and presents it -- the
+    /// live game's path, a thin wrapper over [`Renderer::render_to`] with
+    /// the swapchain image as the target. Does nothing on a headless
+    /// renderer.
     ///
     /// `prev`/`current` are the render-relevant state one fixed tick
     /// apart and `alpha` is how far into that tick the current
@@ -508,16 +652,71 @@ impl Renderer {
         alpha: f32,
         frame_events: &[GameEvent],
     ) {
+        let Some(target) = &self.surface else {
+            return;
+        };
+        let surface_texture = match target.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            // Surface config no longer matches the window; reconfigure
+            // and pick it up next frame instead of presenting a stale
+            // frame. Juice state still advances, as it always has.
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                target.surface.configure(&self.device, &target.config);
+                self.advance_effects(frame_events);
+                return;
+            }
+            // Transient: nothing to draw to right now, try again next
+            // frame.
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded
+            | wgpu::CurrentSurfaceTexture::Validation => {
+                self.advance_effects(frame_events);
+                return;
+            }
+        };
+        let (width, height) = (target.config.width, target.config.height);
+
+        let view = surface_texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.render_to(
+            &FrameTarget {
+                view: &view,
+                width,
+                height,
+            },
+            clear_color,
+            prev,
+            current,
+            alpha,
+            frame_events,
+        );
+        self.queue.present(surface_texture);
+    }
+
+    /// Draws one frame into `target` (any view in [`Renderer::format`]):
+    /// clears to `clear_color`, then draws the starfield background,
+    /// entities (ship/enemies/shots/HUD quads) and HUD text as instances
+    /// of the shared quad pipeline plus one glyphon pass -- exactly 3 draw
+    /// calls (background, entities, text) -- and submits the work.
+    /// Advances the juice-fx state by one frame first (see
+    /// [`Renderer::advance_effects`]). Interpolation arguments as in
+    /// [`Renderer::render`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_to(
+        &mut self,
+        target: &FrameTarget,
+        clear_color: wgpu::Color,
+        prev: &RenderState,
+        current: &Game,
+        alpha: f32,
+        frame_events: &[GameEvent],
+    ) {
         // Juice-fx state driven by this frame's events (Wave 5): a boss
         // hit (re)arms the shake timer, an enemy death spawns a burst of
         // shrinking fragments that outlive this one frame.
-        apply_juice_events(
-            frame_events,
-            &mut self.shake_timer,
-            &mut self.death_particles,
-        );
-        self.shake_timer = (self.shake_timer - APPROX_FRAME_DT).max(0.0);
-        sprites::decay_death_particles(&mut self.death_particles, APPROX_FRAME_DT);
+        self.advance_effects(frame_events);
 
         let drawn = RenderState::lerp(prev, &RenderState::from(current), alpha);
 
@@ -552,19 +751,21 @@ impl Renderer {
         self.queue
             .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
 
+        let text_scale =
+            (target.width as f32 / PLAYFIELD_WIDTH).min(target.height as f32 / PLAYFIELD_HEIGHT);
         let text_areas: Vec<TextArea> = hud_draw
             .texts
             .iter()
             .map(|t| {
-                let (x, y) = self.to_physical(t.x, t.y);
-                text_area(&t.buffer, x, y, t.color)
+                let (x, y) = to_physical(t.x, t.y, target.width, target.height);
+                text_area(&t.buffer, x, y, text_scale, t.color)
             })
             .collect();
         self.viewport.update(
             &self.queue,
             Resolution {
-                width: self.config.width,
-                height: self.config.height,
+                width: target.width,
+                height: target.height,
             },
         );
         self.text_renderer
@@ -579,26 +780,6 @@ impl Renderer {
             )
             .expect("glyphon text preparation failed");
 
-        let surface_texture = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            // Surface config no longer matches the window; reconfigure
-            // and pick it up next frame instead of presenting a stale
-            // frame.
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return;
-            }
-            // Transient: nothing to draw to right now, try again next
-            // frame.
-            wgpu::CurrentSurfaceTexture::Timeout
-            | wgpu::CurrentSurfaceTexture::Occluded
-            | wgpu::CurrentSurfaceTexture::Validation => return,
-        };
-
-        let view = surface_texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -610,7 +791,7 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("quad pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: target.view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -636,12 +817,25 @@ impl Renderer {
                 .expect("glyphon text render failed");
         }
         self.queue.submit(std::iter::once(encoder.finish()));
-        self.queue.present(surface_texture);
         // Reclaims atlas space for glyphs that stopped being used this
         // frame -- cheap no-op most frames, matters once different HUD/
         // shop screens have all drawn text at some point in the session.
         self.atlas.trim();
     }
+}
+
+/// Maps a point in the logical 600x800 playfield to the physical pixel
+/// space of a `width` x `height` target, which glyphon's `Viewport`/
+/// `TextArea` operate in, using the same non-uniform stretch the quad
+/// vertex shader already applies to every other quad (see `SHADER_SRC`)
+/// -- keeps HUD text aligned with the quads at whatever size the target
+/// is (same limitation `resize` documents: true aspect-preserving
+/// letterboxing is a later milestone).
+fn to_physical(x: f32, y: f32, width: u32, height: u32) -> (f32, f32) {
+    (
+        x / PLAYFIELD_WIDTH * width as f32,
+        y / PLAYFIELD_HEIGHT * height as f32,
+    )
 }
 
 /// Minimal single-purpose executor for the one-shot startup futures wgpu
