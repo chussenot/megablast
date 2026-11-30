@@ -18,6 +18,8 @@ All of it lives in the `megablast` library crate (`src/lib.rs`): `src/game`
 
 ```bash
 cargo build --release --bins          # megablast, simbot, snapshot
+cargo run --release                   # the game (default-run)
+cargo run --release --bin simbot -- --runs 20 --skill expert
 # optional: share a build dir between worktrees
 export CARGO_TARGET_DIR=$HOME/.cache/target-tooling
 ```
@@ -101,7 +103,15 @@ complete games take about 1-2 s in a release build.
 ```bash
 simbot --runs 20 --skill expert                    # table on stdout
 simbot --runs 50 --seed 1000 --skill novice --json > novice.json
-diff <(simbot --runs 20) <(git stash; simbot --runs 20)   # balance diff
+```
+
+Balance diff: save a report, change the game, rebuild, compare.
+
+```bash
+simbot --runs 20 --skill average > before.txt
+# ... edit src/game or src/levels.rs ...
+cargo build --release --bins && simbot --runs 20 --skill average > after.txt
+diff before.txt after.txt
 ```
 
 **Determinism**: same arguments => byte-identical stdout (fixed decimals,
@@ -220,15 +230,21 @@ megablast [--autoplay] [--seed N] [--skill novice|average|expert]
           [--exit-after SECONDS] [--max-fps N]
 ```
 
-Environment equivalents: `MEGABLAST_AUTOPLAY=1|novice|average|expert`,
-`MEGABLAST_SEED`, `MEGABLAST_EXIT_AFTER`, `MEGABLAST_MAX_FPS` (flags win).
+Environment equivalents: `MEGABLAST_AUTOPLAY=0|1|novice|average|expert`
+(also `true`/`false`, `yes`/`no`, `on`/`off`; any other value is an
+error), `MEGABLAST_SEED`, `MEGABLAST_EXIT_AFTER`, `MEGABLAST_MAX_FPS` (flags
+win). `--skill` needs `--autoplay` (or `MEGABLAST_AUTOPLAY`); out-of-range
+`--exit-after`/`--max-fps` values are usage errors (exit 2).
 With `--autoplay` the bot replaces the keyboard inside the real fixed-tick
 loop, one decision per tick -- so `megablast --autoplay --seed 7 --skill
 average` plays exactly the game `simbot --seed 7 --runs 1 --skill average`
 measures. `--exit-after` quits cleanly and prints frames, fps, ticks, game
 state and adapter to stderr. `--max-fps` caps rendering on displays without
 vsync (Xvfb): the renderer's juice timers assume ~60 fps. With no flags the
-game behaves exactly as before.
+game plays exactly as before; the only differences are that unknown
+arguments now exit 2 with the usage text, and HUD text scales with a
+resized or HiDPI window (see the renderer seam below; identical at the
+default 600x800).
 
 ```bash
 scripts/playtest-live.sh -t 30 -s 1 -k expert -o playtest-out -e 10
@@ -319,7 +335,8 @@ these issues in the old game, which the numbers above include:
    costs 150-300.
 5. **Enemy bullets and pickups are not drawn** (`render/sprites.rs` has no
    pass for them; e.g. `boss_480.png` has 25 bullets in flight, none
-   visible), and the boss is the same 14 px square as every enemy. The bot
+   visible), and the boss is the same 28 px square (radius 14) as every
+   enemy. The bot
    "sees" the simulation, so a human would do far worse than these numbers.
 6. Menu, pause, game over and victory have no overlay (their snapshots
    look like gameplay frames); the shop has no backdrop behind its text.
