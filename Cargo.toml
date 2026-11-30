@@ -2,6 +2,9 @@
 name = "megablast"
 version = "0.1.0"
 edition = "2021"
+# src/bin/ also holds the studio tools (simbot, snapshot; see
+# docs/TOOLING.md); keep plain `cargo run` launching the game.
+default-run = "megablast"
 
 [dependencies]
 bytemuck = "1.25.2"
