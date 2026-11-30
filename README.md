@@ -31,6 +31,13 @@ moment-to-moment action.
 cargo run --release
 ```
 
+## Studio tooling
+
+Headless instruments for playing and looking at the game without a
+keyboard or monitor -- an autopilot bot, `simbot` (balance metrics),
+`snapshot` (offscreen PNGs from the real renderer) and live autoplay
+recordings under Xvfb: see [docs/TOOLING.md](docs/TOOLING.md).
+
 ## How this was built
 
 Implemented from a written spec by 20 coordinating agents across 5

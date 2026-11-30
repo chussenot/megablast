@@ -1,14 +1,21 @@
 //! Window/event loop wiring only (cloned from arkanoid's `main.rs`; see
 //! docs/megablast.md Architecture). Owner: bootstrap -- fixed for the
 //! whole build; no wave task edits this file.
+//!
+//! A thin binary over the `megablast` library crate (`src/lib.rs`), which
+//! owns the simulation and renderer so the headless studio tools in
+//! `src/bin/` drive exactly the same code (see docs/TOOLING.md).
+//!
+//! Live playtest flags (see `USAGE` and scripts/playtest-live.sh):
+//! `--autoplay` lets the `playtest::Autopilot` bot drive input in the real
+//! window loop (one bot decision per simulation tick, so a seeded autoplay
+//! session plays exactly like `simbot` with the same seed and skill), and
+//! `--exit-after` quits cleanly after N wall-clock seconds, printing the
+//! frame rate achieved.
 
-mod events;
-mod game;
-mod levels;
-mod render;
-
+use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -17,30 +24,141 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use game::{Game, Input};
-use render::{RenderState, Renderer};
+use megablast::events;
+use megablast::game::{Game, GameState, Input};
+use megablast::playtest::{Autopilot, Skill};
+use megablast::render::{RenderState, Renderer, CLEAR_COLOR};
+use megablast::{FIXED_DT, TICKS_PER_SECOND};
 
 const LOGICAL_WIDTH: u32 = 600;
 const LOGICAL_HEIGHT: u32 = 800;
-
-/// Fixed simulation tick rate, independent of the display's refresh rate.
-const FIXED_DT: f32 = 1.0 / 120.0;
 
 /// Cap on ticks run per frame -- avoids the "spiral of death" after a
 /// long stall (window drag, debugger pause) by dropping the extra time
 /// instead of trying to catch up indefinitely.
 const MAX_TICKS_PER_FRAME: u32 = 10;
 
-const CLEAR_COLOR: wgpu::Color = wgpu::Color {
-    r: 0.02,
-    g: 0.02,
-    b: 0.05,
-    a: 1.0,
-};
+const USAGE: &str = "\
+usage: megablast [--autoplay] [--seed N] [--skill novice|average|expert]
+                 [--exit-after SECONDS] [--max-fps N]
+
+  --autoplay          the autopilot bot plays (keyboard input is ignored)
+  --seed N            seed the game (and bot) for a reproducible run
+  --skill S           autopilot skill with --autoplay (default expert)
+  --exit-after S      quit after S wall-clock seconds and print the fps
+  --max-fps N         cap rendering at N frames/s (for displays without vsync,
+                      e.g. Xvfb, where juice timing assumes ~60 fps; 0 = off)
+
+environment: MEGABLAST_AUTOPLAY=0|1|novice|average|expert, MEGABLAST_SEED=N,
+MEGABLAST_EXIT_AFTER=S, MEGABLAST_MAX_FPS=N (command-line flags win)";
+
+/// Command-line / environment options for live playtests.
+#[derive(Debug, Default, PartialEq)]
+struct Options {
+    autoplay: Option<Skill>,
+    seed: Option<u64>,
+    exit_after: Option<Duration>,
+    /// `--max-fps` as the minimum time between frames (`None` = uncapped).
+    frame_period: Option<Duration>,
+}
+
+impl Options {
+    /// Parses `args` (without the program name) over the `MEGABLAST_*`
+    /// variables `env` returns; flags win. `Err("")` means `--help`.
+    fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Options, String> {
+        let mut o = Options::default();
+        let env = |k: &str| env(k).filter(|v| !v.is_empty());
+        if let Some(v) = env("MEGABLAST_AUTOPLAY") {
+            o.autoplay = autoplay_env(&v)?;
+        }
+        if let Some(v) = env("MEGABLAST_SEED") {
+            o.seed = Some(num(&v, "MEGABLAST_SEED")?);
+        }
+        if let Some(v) = env("MEGABLAST_EXIT_AFTER") {
+            o.exit_after = Some(seconds(&v, "MEGABLAST_EXIT_AFTER")?);
+        }
+        if let Some(v) = env("MEGABLAST_MAX_FPS") {
+            o.frame_period = frame_period(&v, "MEGABLAST_MAX_FPS")?;
+        }
+        let mut skill = None;
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            let mut value = |name: &str| {
+                it.next()
+                    .cloned()
+                    .ok_or_else(|| format!("{name} needs a value"))
+            };
+            match arg.as_str() {
+                "--autoplay" => o.autoplay = Some(o.autoplay.unwrap_or(Skill::Expert)),
+                "--seed" => o.seed = Some(num(&value("--seed")?, "--seed")?),
+                "--skill" => skill = Some(value("--skill")?.parse::<Skill>()?),
+                "--max-fps" => o.frame_period = frame_period(&value("--max-fps")?, "--max-fps")?,
+                "--exit-after" => {
+                    o.exit_after = Some(seconds(&value("--exit-after")?, "--exit-after")?)
+                }
+                "-h" | "--help" => return Err(String::new()),
+                other => return Err(format!("unknown argument '{other}'")),
+            }
+        }
+        if let Some(s) = skill {
+            if o.autoplay.is_none() {
+                return Err("--skill only applies with --autoplay (or MEGABLAST_AUTOPLAY)".into());
+            }
+            o.autoplay = Some(s);
+        }
+        Ok(o)
+    }
+}
+
+fn num<T: std::str::FromStr>(s: &str, name: &str) -> Result<T, String> {
+    s.parse()
+        .map_err(|_| format!("{name}: '{s}' is not a valid number"))
+}
+
+/// `MEGABLAST_AUTOPLAY`: off (`0`/`false`/`no`/`off`), on at the default
+/// skill (`1`/`true`/`yes`/`on`), or a skill name. Anything else is an
+/// error rather than silently turning the bot on.
+fn autoplay_env(v: &str) -> Result<Option<Skill>, String> {
+    match v.to_ascii_lowercase().as_str() {
+        "0" | "false" | "no" | "off" => Ok(None),
+        "1" | "true" | "yes" | "on" => Ok(Some(Skill::Expert)),
+        other => other
+            .parse()
+            .map(Some)
+            .map_err(|e| format!("MEGABLAST_AUTOPLAY: {e}")),
+    }
+}
+
+/// A non-negative, finite number of seconds (`Duration` panics otherwise).
+fn seconds(s: &str, name: &str) -> Result<Duration, String> {
+    Duration::try_from_secs_f64(num(s, name)?)
+        .map_err(|_| format!("{name}: '{s}' is not a valid number of seconds"))
+}
+
+/// `--max-fps N` as a frame period; `N <= 0` means uncapped (the live
+/// script's `-f 0`).
+fn frame_period(s: &str, name: &str) -> Result<Option<Duration>, String> {
+    let fps: f64 = num(s, name)?;
+    if fps.is_nan() || fps <= 0.0 {
+        return Ok(None);
+    }
+    Duration::try_from_secs_f64(1.0 / fps)
+        .map(Some)
+        .map_err(|_| format!("{name}: '{s}' is not a usable frame rate"))
+}
+
+/// Frame-rate bookkeeping for `--exit-after` / autoplay reports.
+struct Stats {
+    started: Instant,
+    frames: u64,
+    ticks: u64,
+}
 
 struct App {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
+    /// Why the window/renderer could not be created (reported by `main`).
+    startup_error: Option<String>,
     game: Game,
     input: Input,
     accumulator: f32,
@@ -51,14 +169,26 @@ struct App {
     /// (Wave 5) -- cleared after each `RedrawRequested`, unlike arkanoid
     /// (which has no visual event consumer yet).
     frame_events: Vec<events::GameEvent>,
+    /// `--autoplay`: the bot replaces keyboard input, one decision per
+    /// tick.
+    autopilot: Option<Autopilot>,
+    exit_after: Option<Duration>,
+    /// `--max-fps`: minimum time between frames, and when the next is due.
+    frame_period: Option<Duration>,
+    next_frame: Instant,
+    stats: Stats,
 }
 
-impl Default for App {
-    fn default() -> Self {
-        let game = Game::new();
+impl App {
+    fn new(options: &Options) -> Self {
+        let game = options.seed.map_or_else(Game::new, Game::with_seed);
+        let autopilot = options
+            .autoplay
+            .map(|skill| Autopilot::new(options.seed.unwrap_or(1), skill));
         Self {
             window: None,
             renderer: None,
+            startup_error: None,
             render_prev: RenderState::from(&game),
             game,
             input: Input::default(),
@@ -66,7 +196,44 @@ impl Default for App {
             last_update: Instant::now(),
             render_alpha: 0.0,
             frame_events: Vec::new(),
+            autopilot,
+            exit_after: options.exit_after,
+            frame_period: options.frame_period,
+            next_frame: Instant::now(),
+            stats: Stats {
+                started: Instant::now(),
+                frames: 0,
+                ticks: 0,
+            },
         }
+    }
+
+    /// One-line summary printed on exit for live playtests.
+    fn report(&self) -> String {
+        let secs = self.stats.started.elapsed().as_secs_f64();
+        let fps = self.stats.frames as f64 / secs.max(f64::EPSILON);
+        let adapter = self
+            .renderer
+            .as_ref()
+            .map_or("none".to_string(), |r| r.adapter_info().name.clone());
+        let state = match self.game.state {
+            GameState::Menu => "menu",
+            GameState::Playing => "playing",
+            GameState::Paused => "paused",
+            GameState::Shop => "shop",
+            GameState::GameOver => "game_over",
+            GameState::Victory => "victory",
+        };
+        format!(
+            "megablast: {} frames in {secs:.1} s = {fps:.1} fps; {} ticks ({:.1} sim s); \
+             state={state} level={} score={} lives={}; adapter=\"{adapter}\"",
+            self.stats.frames,
+            self.stats.ticks,
+            self.stats.ticks as f64 / TICKS_PER_SECOND as f64,
+            self.game.level,
+            self.game.score,
+            self.game.player.lives,
+        )
     }
 }
 
@@ -82,15 +249,25 @@ impl ApplicationHandler for App {
             .with_title("megablast")
             .with_inner_size(LogicalSize::new(LOGICAL_WIDTH, LOGICAL_HEIGHT))
             .with_resizable(true);
-        let window = Arc::new(
-            event_loop
-                .create_window(attributes)
-                .expect("failed to create window"),
-        );
+        // No display / no usable GPU: report and quit instead of panicking.
+        let started = event_loop
+            .create_window(attributes)
+            .map_err(|e| format!("failed to create window: {e}"))
+            .map(Arc::new)
+            .and_then(|window| Renderer::try_new(Arc::clone(&window)).map(|r| (window, r)));
+        let (window, renderer) = match started {
+            Ok(started) => started,
+            Err(e) => {
+                self.startup_error = Some(e);
+                event_loop.exit();
+                return;
+            }
+        };
 
-        self.renderer = Some(Renderer::new(Arc::clone(&window)));
+        self.renderer = Some(renderer);
         self.window = Some(window);
         self.last_update = Instant::now();
+        self.stats.started = Instant::now();
 
         // Poll (not Wait): the loop must keep ticking/rendering on its
         // own schedule rather than only reacting to OS input events.
@@ -128,6 +305,7 @@ impl ApplicationHandler for App {
                 ..
             } => self.set_input_key(physical_key, state),
             WindowEvent::RedrawRequested => {
+                self.stats.frames += 1;
                 if let Some(renderer) = &mut self.renderer {
                     renderer.render(
                         CLEAR_COLOR,
@@ -143,10 +321,28 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let Some(window) = &self.window else {
             return;
         };
+        if self
+            .exit_after
+            .is_some_and(|limit| self.stats.started.elapsed() >= limit)
+        {
+            event_loop.exit();
+            return;
+        }
+        if let Some(period) = self.frame_period {
+            // Frame cap: sleep until the next frame is due instead of
+            // polling (the accumulator below catches the sim up).
+            let now = Instant::now();
+            if now < self.next_frame {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
+                return;
+            }
+            self.next_frame = (self.next_frame + period).max(now);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
+        }
 
         let now = Instant::now();
         self.accumulator += now.duration_since(self.last_update).as_secs_f32();
@@ -158,7 +354,11 @@ impl ApplicationHandler for App {
 
         let mut ticks = 0;
         while self.accumulator >= FIXED_DT && ticks < MAX_TICKS_PER_FRAME {
+            if let Some(bot) = &mut self.autopilot {
+                self.input = bot.input(&self.game);
+            }
             self.game.tick(&self.input, FIXED_DT);
+            self.stats.ticks += 1;
             // Accumulate rather than clear-and-drop: Wave 5 `juice-fx`
             // reads `frame_events` at render time (see the doc comment
             // on this struct's field).
@@ -174,6 +374,12 @@ impl ApplicationHandler for App {
         // One render per redraw regardless of how many ticks ran above --
         // this is what decouples the 120 Hz sim from the display's vsync.
         window.request_redraw();
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if self.startup_error.is_none() && (self.autopilot.is_some() || self.exit_after.is_some()) {
+            eprintln!("{}", self.report());
+        }
     }
 }
 
@@ -198,10 +404,129 @@ impl App {
     }
 }
 
-fn main() {
-    let event_loop = EventLoop::new().expect("failed to create event loop");
-    let mut app = App::default();
-    event_loop
-        .run_app(&mut app)
-        .expect("event loop terminated with an error");
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let options = match Options::parse(&args, |k| std::env::var(k).ok()) {
+        Ok(o) => o,
+        Err(e) if e.is_empty() => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            eprintln!("megablast: {e}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let event_loop = match EventLoop::new() {
+        Ok(event_loop) => event_loop,
+        Err(e) => {
+            eprintln!("megablast: failed to create event loop (no display?): {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut app = App::new(&options);
+    if let Err(e) = event_loop.run_app(&mut app) {
+        eprintln!("megablast: event loop terminated with an error: {e}");
+        return ExitCode::FAILURE;
+    }
+    match app.startup_error {
+        Some(e) => {
+            eprintln!("megablast: {e}");
+            ExitCode::FAILURE
+        }
+        None => ExitCode::SUCCESS,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str], env: &[(&str, &str)]) -> Result<Options, String> {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        Options::parse(&args, |k| {
+            env.iter()
+                .find(|(name, _)| *name == k)
+                .map(|(_, v)| v.to_string())
+        })
+    }
+
+    #[test]
+    fn no_flags_and_no_environment_is_the_plain_game() {
+        assert_eq!(parse(&[], &[]), Ok(Options::default()));
+    }
+
+    #[test]
+    fn autoplay_flags_parse() {
+        let o = parse(
+            &[
+                "--skill",
+                "novice",
+                "--autoplay",
+                "--seed",
+                "7",
+                "--exit-after",
+                "2.5",
+                "--max-fps",
+                "60",
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(o.autoplay, Some(Skill::Novice));
+        assert_eq!(o.seed, Some(7));
+        assert_eq!(o.exit_after, Some(Duration::from_millis(2500)));
+        assert_eq!(o.frame_period, Some(Duration::from_secs_f64(1.0 / 60.0)));
+        assert_eq!(
+            parse(&["--autoplay", "--max-fps", "0"], &[])
+                .unwrap()
+                .frame_period,
+            None,
+            "0 = uncapped (playtest-live.sh -f 0)"
+        );
+    }
+
+    #[test]
+    fn out_of_range_numbers_are_usage_errors_not_panics() {
+        for args in [
+            &["--exit-after", "-1"][..],
+            &["--exit-after", "nan"],
+            &["--exit-after", "inf"],
+            &["--max-fps", "1e-320"],
+        ] {
+            assert!(parse(args, &[]).is_err(), "{args:?}");
+        }
+        assert!(parse(&[], &[("MEGABLAST_EXIT_AFTER", "-3")]).is_err());
+    }
+
+    #[test]
+    fn autoplay_environment_values() {
+        for off in ["0", "false", "No", "off", ""] {
+            assert_eq!(
+                parse(&[], &[("MEGABLAST_AUTOPLAY", off)]).unwrap().autoplay,
+                None,
+                "{off:?}"
+            );
+        }
+        for (v, skill) in [
+            ("1", Skill::Expert),
+            ("true", Skill::Expert),
+            ("average", Skill::Average),
+        ] {
+            assert_eq!(
+                parse(&[], &[("MEGABLAST_AUTOPLAY", v)]).unwrap().autoplay,
+                Some(skill),
+                "{v:?}"
+            );
+        }
+        assert!(parse(&[], &[("MEGABLAST_AUTOPLAY", "godlike")]).is_err());
+        // Flags win over the environment.
+        let o = parse(&["--skill", "novice"], &[("MEGABLAST_AUTOPLAY", "expert")]).unwrap();
+        assert_eq!(o.autoplay, Some(Skill::Novice));
+    }
+
+    #[test]
+    fn skill_without_autoplay_is_rejected() {
+        assert!(parse(&["--skill", "expert"], &[]).is_err());
+    }
 }
