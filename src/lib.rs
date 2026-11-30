@@ -1,5 +1,6 @@
 //! Megablast as a library: the deterministic simulation (`game`, `levels`,
-//! `events`) plus the wgpu renderer (`render`), so the windowed game
+//! `events`), the wgpu renderer (`render`) and the headless playtest
+//! instruments (`playtest`), so the windowed game
 //! (`src/main.rs`) and the headless studio tools (`src/bin/*`, see
 //! docs/TOOLING.md) all drive the exact same code.
 //!
@@ -10,6 +11,7 @@
 pub mod events;
 pub mod game;
 pub mod levels;
+pub mod playtest;
 pub mod render;
 
 /// Fixed simulation tick rate (120 Hz), independent of the display's
