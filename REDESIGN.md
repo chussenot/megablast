@@ -213,8 +213,8 @@ In scope: everything above, keyboard controls, a 10–12 minute full run, a
 saved local high score, an original soundtrack of at least six cues.
 
 Out of scope for this release candidate (candidates for later): gamepad
-support, online leaderboards, difficulty select, continues, settings menu
-beyond volume, localisation.
+support, online leaderboards, difficulty select, continues, settings beyond
+volume and the EFFECTS: FULL / REDUCED comfort setting, localisation.
 
 ## 10. Team and ownership
 

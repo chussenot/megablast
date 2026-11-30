@@ -110,7 +110,7 @@ top-center. States: `Menu → Playing ⇄ Paused → Shop → Playing …
 
 ## Rendering quality bar
 
-Instanced quads, sRGB, one pipeline; whole frame ≤ 3 draw calls
+Instanced quads, sRGB, one pipeline; whole frame ≤ 3 draw calls (superseded in the redesign by ART_DIRECTION.md §9.3: one pipeline, ≤ 6 draw calls)
 (background, entities, text). Two-layer parallax starfield plus a slow
 terrain band (colored quads). Juice, all cheap: muzzle flash quad
 (1 tick), enemy death = 4 shrinking quads, screen shake 4 px/100 ms on
