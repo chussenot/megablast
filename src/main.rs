@@ -157,6 +157,8 @@ struct Stats {
 struct App {
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
+    /// Why the window/renderer could not be created (reported by `main`).
+    startup_error: Option<String>,
     game: Game,
     input: Input,
     accumulator: f32,
@@ -186,6 +188,7 @@ impl App {
         Self {
             window: None,
             renderer: None,
+            startup_error: None,
             render_prev: RenderState::from(&game),
             game,
             input: Input::default(),
@@ -246,13 +249,22 @@ impl ApplicationHandler for App {
             .with_title("megablast")
             .with_inner_size(LogicalSize::new(LOGICAL_WIDTH, LOGICAL_HEIGHT))
             .with_resizable(true);
-        let window = Arc::new(
-            event_loop
-                .create_window(attributes)
-                .expect("failed to create window"),
-        );
+        // No display / no usable GPU: report and quit instead of panicking.
+        let started = event_loop
+            .create_window(attributes)
+            .map_err(|e| format!("failed to create window: {e}"))
+            .map(Arc::new)
+            .and_then(|window| Renderer::try_new(Arc::clone(&window)).map(|r| (window, r)));
+        let (window, renderer) = match started {
+            Ok(started) => started,
+            Err(e) => {
+                self.startup_error = Some(e);
+                event_loop.exit();
+                return;
+            }
+        };
 
-        self.renderer = Some(Renderer::new(Arc::clone(&window)));
+        self.renderer = Some(renderer);
         self.window = Some(window);
         self.last_update = Instant::now();
         self.stats.started = Instant::now();
@@ -365,7 +377,7 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        if self.autopilot.is_some() || self.exit_after.is_some() {
+        if self.startup_error.is_none() && (self.autopilot.is_some() || self.exit_after.is_some()) {
             eprintln!("{}", self.report());
         }
     }
@@ -405,12 +417,25 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let event_loop = EventLoop::new().expect("failed to create event loop");
+    let event_loop = match EventLoop::new() {
+        Ok(event_loop) => event_loop,
+        Err(e) => {
+            eprintln!("megablast: failed to create event loop (no display?): {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut app = App::new(&options);
-    event_loop
-        .run_app(&mut app)
-        .expect("event loop terminated with an error");
-    ExitCode::SUCCESS
+    if let Err(e) = event_loop.run_app(&mut app) {
+        eprintln!("megablast: event loop terminated with an error: {e}");
+        return ExitCode::FAILURE;
+    }
+    match app.startup_error {
+        Some(e) => {
+            eprintln!("megablast: {e}");
+            ExitCode::FAILURE
+        }
+        None => ExitCode::SUCCESS,
+    }
 }
 
 #[cfg(test)]

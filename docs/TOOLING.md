@@ -275,7 +275,8 @@ pub const HEADLESS_FORMAT: wgpu::TextureFormat; // Rgba8UnormSrgb
 pub const CLEAR_COLOR: wgpu::Color;
 
 impl Renderer {
-    pub fn new(window: Arc<Window>) -> Self;                                  // windowed
+    pub fn new(window: Arc<Window>) -> Self;                                  // windowed (panics)
+    pub fn try_new(window: Arc<Window>) -> Result<Self, String>;              // windowed; main uses this
     pub fn new_headless(options: HeadlessOptions) -> Result<Self, String>;   // no surface
     pub fn render(&mut self, clear_color: wgpu::Color, prev: &RenderState,
                   current: &Game, alpha: f32, frame_events: &[GameEvent]);   // window: acquire, render_to, present

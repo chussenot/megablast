@@ -365,25 +365,32 @@ impl Renderer {
     /// Negotiates an adapter/device for `window` and configures its
     /// surface (sRGB format, vsync-on present mode). Blocks on
     /// adapter/device acquisition -- this only runs once at startup, so
-    /// synchronous is simplest.
+    /// synchronous is simplest. Panics where [`Renderer::try_new`] errs.
     pub fn new(window: Arc<Window>) -> Self {
+        Self::try_new(window).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// [`Renderer::new`], but a machine with no usable GPU/driver is an
+    /// `Err` with a readable message instead of a panic (the game's
+    /// `main` reports it and exits non-zero).
+    pub fn try_new(window: Arc<Window>) -> Result<Self, String> {
         let size = window.inner_size();
         let instance = wgpu::Instance::default();
         let surface = instance
             .create_surface(window)
-            .expect("failed to create wgpu surface");
+            .map_err(|e| format!("failed to create wgpu surface: {e}"))?;
 
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             ..Default::default()
         }))
-        .expect("failed to find a compatible wgpu adapter");
+        .map_err(|e| format!("failed to find a compatible wgpu adapter: {e}"))?;
 
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("megablast device"),
             ..Default::default()
         }))
-        .expect("failed to request wgpu device");
+        .map_err(|e| format!("failed to request wgpu device: {e}"))?;
 
         let caps = surface.get_capabilities(&adapter);
         // sRGB per spec; fall back to the adapter's top preference if it
@@ -416,13 +423,13 @@ impl Renderer {
         };
         surface.configure(&device, &config);
 
-        Self::with_device(
+        Ok(Self::with_device(
             device,
             queue,
             adapter.get_info(),
             format,
             Some(SurfaceTarget { surface, config }),
-        )
+        ))
     }
 
     /// A renderer with no window or surface, drawing into caller-provided
