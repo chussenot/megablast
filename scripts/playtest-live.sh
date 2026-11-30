@@ -41,7 +41,7 @@ while getopts "t:s:k:o:r:f:e:nh" opt; do
         f) MAXFPS=$OPTARG ;;
         e) EVERY=$OPTARG ;;
         n) BUILD=0 ;;
-        h) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        h) sed -n '2,/^set /{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) exit 2 ;;
     esac
 done
