@@ -18,7 +18,7 @@ use winit::window::{Window, WindowId};
 
 use megablast::events;
 use megablast::game::{Game, Input};
-use megablast::render::{RenderState, Renderer};
+use megablast::render::{RenderState, Renderer, CLEAR_COLOR};
 use megablast::FIXED_DT;
 
 const LOGICAL_WIDTH: u32 = 600;
@@ -28,13 +28,6 @@ const LOGICAL_HEIGHT: u32 = 800;
 /// long stall (window drag, debugger pause) by dropping the extra time
 /// instead of trying to catch up indefinitely.
 const MAX_TICKS_PER_FRAME: u32 = 10;
-
-const CLEAR_COLOR: wgpu::Color = wgpu::Color {
-    r: 0.02,
-    g: 0.02,
-    b: 0.05,
-    a: 1.0,
-};
 
 struct App {
     window: Option<Arc<Window>>,
