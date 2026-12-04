@@ -4,7 +4,7 @@
 
 use sonomorph::advanced::Command;
 
-use super::Cue;
+use super::{Cue, Mood};
 use crate::events::GameEvent;
 use crate::game::weapons::Weapon;
 use crate::game::{Game, GameState, PlayPhase};
@@ -22,6 +22,7 @@ pub struct Director {
     level: f32,
     /// Tick each cue last played, for throttling.
     last_played: Vec<u64>,
+    mood: Mood,
 }
 
 impl Default for Director {
@@ -31,6 +32,7 @@ impl Default for Director {
             music: None,
             level: f32::NAN,
             last_played: vec![0; Cue::ALL.len()],
+            mood: Mood::default(),
         }
     }
 }
@@ -85,6 +87,61 @@ impl Director {
             out.push(Command::MusicLevel(level));
             self.level = level;
         }
+        if game.state != GameState::Paused {
+            self.mood = next_mood(&self.mood, &mood_for(game));
+        }
+    }
+
+    /// What the live themes should do now (docs/AUDIO.md, "Live music").
+    pub fn mood(&self) -> Mood {
+        self.mood
+    }
+}
+
+/// The mood the game state asks for, before smoothing.
+pub fn mood_for(game: &Game) -> Mood {
+    // Calm (no bullets) closes the synth filters an octave; a full screen
+    // opens them past the score.
+    let density = (game.enemy_bullets.len() as f32 / 120.0).min(1.0);
+    // The kit sits back until the chain builds, and pushes at x5.
+    let drums_db = match game.chain.multiplier {
+        0 | 1 => -8.0,
+        2 => -4.0,
+        3 => -1.5,
+        4 => 0.0,
+        _ => 1.5,
+    };
+    let danger = game.player.alive && game.player.hull == 1;
+    // Each boss phase past the first lifts the band a semitone.
+    let cents = game
+        .boss
+        .as_ref()
+        .map_or(0.0, |b| 100.0 * f32::from(b.phase.clamp(1, 3) - 1));
+    Mood {
+        cutoff: -1.0 + 1.5 * density,
+        drums_db,
+        danger: if danger { 1.0 } else { 0.0 },
+        cents,
+    }
+}
+
+/// One tick of smoothing toward `target`, landing exactly once close so a
+/// settled mood stops sending: the filter over ~1 s, the kit and danger
+/// over ~0.25 s; the key change lands at once (the phase-change hit
+/// covers it).
+fn next_mood(now: &Mood, target: &Mood) -> Mood {
+    let ease = |from: f32, to: f32, ticks: f32| {
+        if (to - from).abs() <= 0.01 {
+            to
+        } else {
+            from + (to - from) / ticks
+        }
+    };
+    Mood {
+        cutoff: ease(now.cutoff, target.cutoff, 60.0),
+        drums_db: ease(now.drums_db, target.drums_db, 15.0),
+        danger: ease(now.danger, target.danger, 15.0),
+        cents: target.cents,
     }
 }
 
@@ -381,6 +438,30 @@ mod tests {
             played += plays(&out).len();
         }
         assert_eq!(played, 1);
+    }
+
+    #[test]
+    fn the_mood_follows_bullets_chain_hull_and_boss_phase() {
+        let mut game = Game::with_seed(1);
+        game.state = GameState::Playing(PlayPhase::Waves);
+        let calm = mood_for(&game);
+        assert_eq!(
+            (calm.cutoff, calm.drums_db, calm.danger, calm.cents),
+            (-1.0, -8.0, 0.0, 0.0)
+        );
+        game.chain.multiplier = 5;
+        game.player.hull = 1;
+        let tense = mood_for(&game);
+        assert_eq!((tense.drums_db, tense.danger), (1.5, 1.0));
+
+        let mut d = Director::default();
+        let mut out = Vec::new();
+        for _ in 0..600 {
+            d.update(&game, &[], &mut out);
+        }
+        assert_eq!(d.mood(), tense, "settles exactly, then stops changing");
+        d.update(&game, &[], &mut out);
+        assert_eq!(d.mood(), tense);
     }
 
     #[test]

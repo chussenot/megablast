@@ -14,8 +14,11 @@ audio/music/<cue>/<cue>.score   audio/sfx/<event>.score      (sources, committed
 $OUT_DIR/audio/<cue>.qoa        $OUT_DIR/audio/<event>.ulaw  (never committed)
         │ include_bytes! (src/audio/cue.rs)
         ▼
-Cue ──► Director (src/audio/director.rs, pure) ──► Command<Cue> ──► advanced::Output (cpal)
-          ▲                                                          or advanced::Mixer (audiocap)
+Cue ──► Director (src/audio/director.rs, pure) ──► Command<Cue> + Mood ──► Band (src/audio/live.rs)
+          ▲                                                                   advanced::Mixer
+          │                                                                 + live studios (sector1-3, boss)
+          │                                                                   in the cpal callback,
+          │                                                                   or in audiocap's loop
           └── Game state + each tick's stamped GameEvents (src/main.rs, one hook)
 ```
 
@@ -32,9 +35,10 @@ Cue ──► Director (src/audio/director.rs, pure) ──► Command<Cue> ─�
   out)` runs once per simulation tick. No device, no clock: unit-tested,
   and the offline capture runs it unchanged.
 - **Play** (`src/audio/mod.rs`). `Audio::open` opens the default device
-  with a 48-voice mixer; any error means silence (one line on stderr).
-  Without the `audio` feature, `Audio` is a silent stub with the same
-  interface.
+  (the game's own cpal stream) running a `Band`: the 48-voice mixer and
+  the live themes in one callback. Any error means silence (one line on
+  stderr). Without the `audio` feature, `Audio` is a silent stub with the
+  same interface.
 
 ## Music state machine
 
@@ -51,6 +55,80 @@ Cue ──► Director (src/audio/director.rs, pure) ──► Command<Cue> ─�
 Changing to any loop but `boss` first sends `CutHeld`, so a stinger the
 player has moved past (RETRY during `gameover`, START during `victory`)
 does not delay the next loop. Loops crossfade (equal power, 1.2 s).
+
+## Live music
+
+The sector themes and the boss theme play live (bead mb-9yw.9): the game
+opens each one's own `.score` in Sonomorph's live studio and moves its
+mix as it plays. Stingers, effects, `title`, `shop` and the other cues
+stay pre-rendered.
+
+**Why the score itself, not a separate rig.** A live studio plays the
+notes its score holds once, as a backing, and the program can add notes
+and move parameters; it does not loop and it has no sequencer the game
+could drive. The themes are through-composed two-minute pieces in
+changing meters, so a game-side sequencer would mean re-encoding them.
+Opening the theme as its own rig plays exactly what the QOA loop holds
+(-18.5 against -18.4 LUFS for a whole run), with every bus and instrument
+reachable. The QOA loop stays as the fallback.
+
+**The loop.** One studio is one pass. Twenty seconds before the seam the
+next pass's studio is opened (on a loader thread; ~0.5 s, ~120 MB); at
+the seam it starts on the exact frame (the QOA's length) and the old pass
+rings on under it for 6 s, as the QOA's warm-up pass did, then is freed
+on the loader thread. A studio late for its seam starts when it arrives.
+
+**The mix.** `Band` renders the mixer, then adds the live passes under
+the mixer's own soft limit (`tanh(atanh(y) + master × music)`), scaled by
+`music_gain` and the eased `MusicLevel` (VOLUME, pause). A live theme
+fades in and out over the mixer's 1.2 s, waits for a `holds_music`
+stinger (the WARNING) as the mixer would, and `CutHeld` releases it. The
+duck is not applied (the game never ducks).
+
+**The mappings** (`mood_for` in director.rs; MUSIC_PRODUCTION.md §1.6).
+The `Director` computes a `Mood` every tick (pure; held while paused),
+smoothed per field, and the `Band` sends a `Set` only for a field that
+changed. Measured on `audiocap --seed 3 --seconds 640 --fx off`, each
+mapping alone (`--mood <name>`) against the themes as composed
+(`--mood off`), quarter-second windows while a theme plays live; the
+change is the energy of the difference against the music's:
+
+| Game state → parameter | Measured |
+|---|---|
+| Bullets on screen → synth/electronic `Cutoff` -1.0..+0.5 oct | change -2.2 dB re the music when calm (1,731 windows), -10.2 mid, -13.0 dense; share above 2 kHz -0.50 dB calm, +0.19 dB dense; correlation with the bullet count 0.27 |
+| Chain multiplier → `drums` + `percussion` bus `Gain` -8/-4/-1.5/0/+1.5 dB | change -15.1 dB at ×1 (1,085 windows), -20.6 at ×2, -27.0 at ×3, none at ×4 |
+| Last hull point → orchestra -6 dB, bass +2 dB, synth bass drive | change -11.7 dB (203 windows), share above 2 kHz -1.46 dB; nothing elsewhere |
+| Boss phase 2 / 3 → `Pitch` +100 / +200 cents (not the kit) | measured shift (log-spectrum cross-correlation) 100 and 200 cents, 99 % of 528 windows within 25 cents |
+
+The whole run with live music: -18.5 LUFS, LRA 5.5 LU, true peak -2.0
+dBFS, no clipped samples (pre-rendered: -18.4, 5.3, -2.0).
+
+**CPU.** `audiocap` times every tick's render against its 16.7 ms (the
+same `Band::render` the callback runs). Seed 3, 640 s, release, Ryzen 7
+PRO 8840HS: live 6.1 % mean, 9-11 % p99, 11-21 % p99.9 of one core (three runs);
+pre-rendered 0.3 %, 0.9 %, 1.3 %. A studio costs 4-7 % of real time to
+render, two while a seam overlaps. (The max, ~47×, is a tick that opens a
+studio in line, which only `audiocap` does.)
+
+**Fallbacks.** Each to the pre-rendered loop, from the top of the cue:
+
+| When | |
+|---|---|
+| `MEGABLAST_LIVE=0`, or `audiocap --live off` | every loop pre-rendered, as before |
+| A studio fails to open (no score or library on disk: a binary moved off its build tree) | that cue, from then on; one line on stderr |
+| The callback's load, averaged over ~50 buffers, passes 60 % | every live cue, from then on; one line on stderr |
+
+**Determinism.** `audiocap` opens studios in line (`Loader::inline`), so
+the same arguments give the same file (checked: two 640 s runs are byte
+identical). The device opens them on a thread, so there a theme starts
+when its studio is ready, ~0.5 s after the change (during the WARNING
+for the boss); a pass then renders the same samples for the same moves.
+
+**Known limits.** The studio reads the score and Sonomorph's library from
+the paths they had at build time (MUSIC_PRODUCTION.md §6, P13); a moved
+binary falls back. Up to ~240 MB while a seam overlaps (P11, P14). The
+CPU guard has not been exercised on a real device under load, and the
+mappings were measured, not yet judged by ear in play.
 
 ## Effects
 
@@ -75,6 +153,7 @@ within ~0.2 s; effects already sounding keep their level.
 | | |
 |---|---|
 | `MEGABLAST_MUTE=1` | never open the device |
+| `MEGABLAST_LIVE=0` | the sector and boss themes pre-rendered (no live studio) |
 | `--autoplay` / `MEGABLAST_AUTOPLAY` | silent (playtests must not make noise); `simbot`, `snapshot` and the tests never open a device |
 | `cargo build --no-default-features` | no audio, no render step, no C compiler or ALSA headers |
 
@@ -96,8 +175,12 @@ Linux builds need `libasound2-dev` (cpal) and a C compiler (the studio).
 
   Plays a seeded autopilot game headless and writes 16-bit 48 kHz stereo,
   printing each music change and stinger (warning, clear, gameover,
-  victory) to stderr. Deterministic (the same arguments give the same
-  file), about 100× real time. Measured on seed 3, expert, a full 640 s
+  victory) to stderr, then the render's load. Deterministic (the same
+  arguments give the same file), about 14× real time with live music
+  (100× with `--live off`). `--fx off` captures the music alone,
+  `--mood off|cutoff|drums|danger|key` freezes the mappings or keeps one,
+  `--trace run.csv` writes the game state, the mood and the output's
+  level and brightness every quarter second. Measured on seed 3, expert, a full 640 s
   run to Victory (after the QA autopilot pass, which grazes and
   Megablasts far more): -18.4 LUFS integrated at the default VOLUME 8,
   LRA 5.3 LU, true peak -2.0 dBFS, no clipped samples; boss fights run

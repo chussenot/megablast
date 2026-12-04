@@ -978,6 +978,7 @@ name = "megablast"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "cpal",
  "glyphon",
  "sonomorph",
  "wgpu",
@@ -1964,7 +1965,6 @@ version = "0.1.0"
 source = "git+https://github.com/chussenot/sonomorph.git?rev=c6445476101f2bf646b9e4d9ef73eccb183b7c0d#c6445476101f2bf646b9e4d9ef73eccb183b7c0d"
 dependencies = [
  "cc",
- "cpal",
 ]
 
 [[package]]
