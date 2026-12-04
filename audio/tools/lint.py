@@ -8,7 +8,8 @@ transpose= add up) and checks: every cue of §1.3 exists; loops say
 `loop on`, one-shots give a `tail`; the master limits at -1.5; the studio's
 limits (48 instruments, 8 buses, 6 aux returns, 64 tempo changes);
 every note names a declared instrument; and, in the gameplay loops, no
-lead fundamental sits in the 1-3 kHz lane (B5..F#7) the SFX read through.
+melodic voice (lead, glass, brass, high strings, keys) sits in the 1-3 kHz
+lane (B5..F#7) the SFX read through.
 Stdlib only. Exits 1 on an error; warnings do not fail.
 """
 import os
@@ -22,6 +23,8 @@ CUES = ["title", "sector1", "sector2", "sector3", "boss", "warning",
 LOOPS = {"title", "sector1", "sector2", "sector3", "boss", "shop"}
 GAMEPLAY = {"sector1", "sector2", "sector3", "boss"}
 LANE = (83, 102)  # MIDI B5..F#7: fundamentals 988 Hz..2.96 kHz
+# The voices that carry tunes: leads, glass, the brass and the high strings.
+MELODIC = re.compile(r"lead|glass|trumpets|horns|strings_high|clav|piano")
 NAMES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
@@ -83,7 +86,7 @@ def lint(score, library, kind):
         _, where, beat, dur, inst, p = l
         if inst not in declared:
             errors.append(f"{where}: undeclared instrument {inst}")
-        if kind in GAMEPLAY and "lead" in inst and LANE[0] <= p <= LANE[1]:
+        if kind in GAMEPLAY and MELODIC.search(inst) and LANE[0] <= p <= LANE[1]:
             warnings.append(f"{where}: {inst} at MIDI {p:g} sits in the 1-3 kHz SFX lane")
     return errors, warnings
 

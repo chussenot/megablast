@@ -63,7 +63,7 @@ include answer_glass.inc at=54
 include call_tpt.inc at=58 transpose=3
 include call_tpt.inc at=66
 include answer_glass.inc at=70 transpose=-2
-include call_tpt.inc at=74 transpose=5
+include call_tpt.inc at=74 transpose=-7
 
 # --- 7/8 (12 bars, 2+2+3): D, E, Bm, F#; the call hammered over the odd bar.
 include drums_78.inc at=80
@@ -94,10 +94,10 @@ include call.inc at=82 transpose=3
 include call.inc at=89 transpose=5
 include call.inc at=96
 include answer_glass.inc at=103 transpose=7
-include call_tpt.inc at=108 transpose=3
-include call_tpt.inc at=111.5 transpose=5
-include call_tpt.inc at=115 transpose=7
-include call_tpt.inc at=118.5 transpose=7
+include call_tpt.inc at=108 transpose=-9
+include call_tpt.inc at=111.5 transpose=-7
+include call_tpt.inc at=115 transpose=-5
+include call_tpt.inc at=118.5 transpose=-5
 note 80   7 synth_pad D3 74
 note 80   7 synth_pad A3 70
 note 80   7 synth_pad F#4 66
@@ -192,8 +192,8 @@ ramp strings_high_trem.gain 174 190 -10 0
 ramp timpani_roll.gain 174 190 -14 0
 note 182 8 electronic_air 60 96
 ramp electronic_air.cutoff 182 190 -1.5 1.5
-include call_tpt.inc at=182 transpose=7
-include call_tpt.inc at=186 transpose=7
+include call_tpt.inc at=182 transpose=-5
+include call_tpt.inc at=186 transpose=-5
 note 174 0.4 kit_kick A1 118
 note 176 0.4 kit_kick A1 118
 note 178 0.4 kit_kick A1 118
@@ -227,8 +227,8 @@ include seq.inc at=238 transpose=2
 include seq.inc at=242 transpose=4
 include seq.inc at=246 transpose=6
 include seq.inc at=250 transpose=4
-include answer_glass.inc at=224.5 transpose=14
-include answer_glass.inc at=240.5 transpose=14
+include answer_glass.inc at=224.5 transpose=2
+include answer_glass.inc at=240.5 transpose=2
 
 # --- A3 (8 bars): back to B Dorian; the drive with strings, no lead.
 include groove_a.inc at=254
