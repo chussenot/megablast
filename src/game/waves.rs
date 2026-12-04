@@ -376,7 +376,11 @@ impl Game {
         } else {
             (sector.boss.1, PlayPhase::BossWarning)
         };
-        let mut boss = Boss::legacy(kind);
+        let mut boss = if kind == BossKind::Warden {
+            super::warden::new_warden()
+        } else {
+            Boss::legacy(kind)
+        };
         boss.invulnerable = true;
         boss.entrance_progress = 0.0;
         self.boss = Some(boss);

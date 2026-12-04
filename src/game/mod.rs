@@ -20,6 +20,7 @@ pub mod shop;
 pub mod tally;
 pub mod telegraph;
 pub mod telemetry;
+pub mod warden;
 pub mod waves;
 pub mod weapons;
 
@@ -474,7 +475,13 @@ impl Game {
             self.state,
             GameState::Playing(PlayPhase::MidBoss | PlayPhase::Boss)
         );
-        if let Some(boss) = self.boss.as_mut().filter(|_| fighting && !frozen) {
+        if self
+            .boss
+            .as_ref()
+            .is_some_and(|b| b.kind == levels::BossKind::Warden)
+        {
+            self.tick_warden(frozen);
+        } else if let Some(boss) = self.boss.as_mut().filter(|_| fighting && !frozen) {
             boss.legacy_update(&mut self.enemy_bullets, target, &mut self.events);
         }
         enemies::advance_bullets(&mut self.enemy_bullets, dt);
@@ -497,6 +504,7 @@ impl Game {
         self.collect_pickups();
         self.tick_chain();
         self.rebuild_telegraph_prims();
+        self.tick_boss_rules();
         self.check_boss_defeated();
         self.tick_boss_defeated();
         self.raise_high_score();
@@ -674,18 +682,21 @@ impl Game {
             return;
         }
         let Some(boss) = &mut self.boss else { return };
-        if boss.phase_hp > 0.0 {
+        if boss.phase_hp > 0.0 || boss.phase < boss.phase_count || boss.retreating {
             return;
         }
         boss.phase_hp = 0.0;
         boss.invulnerable = true;
+        boss.telegraph = None;
         let (kind, x, y) = (boss.kind, boss.x, boss.y);
-        self.score += 5000;
+        let time_s = boss.fight_ticks as f32 / 120.0;
+        self.add_score(boss::defeat_score(kind));
+        self.add_hitstop(boss::defeat_hitstop(kind));
         self.events.push(GameEvent::BossDefeated {
             boss: kind,
             x,
             y,
-            time_s: 0.0,
+            time_s,
         });
         let cause = if kind.is_midboss() {
             CancelCause::MidBossDefeat
@@ -706,6 +717,25 @@ impl Game {
         let Some(boss) = &mut self.boss else { return };
         let chain = defeat_chain_ticks(boss.kind);
         boss.defeat_progress = (self.state_ticks as f32 / chain as f32).min(1.0);
+        // The explosion chain: 6 blasts spread over it.
+        let every = (chain / DEFEAT_BLASTS).max(1);
+        if !boss.retreating
+            && chain > 0
+            && self.state_ticks < chain
+            && self.state_ticks.is_multiple_of(every)
+        {
+            let i = (self.state_ticks / every) as f32;
+            let (x, y) = (
+                boss.x + 40.0 * (i * 2.4).sin(),
+                boss.y + 30.0 * (i * 1.7).cos(),
+            );
+            let size = if i as u32 == DEFEAT_BLASTS - 1 {
+                2.0
+            } else {
+                1.0
+            };
+            self.events.push(GameEvent::BossExplosion { x, y, size });
+        }
         if boss.kind.is_midboss() {
             if self.state_ticks >= chain {
                 self.end_midboss();
@@ -748,6 +778,9 @@ fn boss_bounty(kind: levels::BossKind) -> u32 {
 }
 
 /// Length of a boss's explosion chain in ticks (§10).
+/// Blasts in a defeat explosion chain (§10.2).
+const DEFEAT_BLASTS: u32 = 6;
+
 fn defeat_chain_ticks(kind: levels::BossKind) -> u32 {
     use levels::BossKind::*;
     match kind {
