@@ -26,6 +26,8 @@ pub struct SectorStats {
     pub deaths: u32,
     pub cancels: u32,
     pub credits_earned: u32,
+    /// The boss fight's length; `None` until defeated (or after a timeout).
+    pub boss_time_s: Option<f32>,
 }
 
 impl Game {

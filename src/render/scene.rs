@@ -675,7 +675,12 @@ impl SceneView {
         let p = &game.player;
         let telegraph = |t: &Option<g::Telegraph>| t.as_ref().map(telegraph);
         Self {
-            state: view_state(game.state),
+            // The attract demo plays real sectors under the DEMO overlay.
+            state: if game.attract && game.state.in_sector() {
+                ViewState::Attract
+            } else {
+                view_state(game.state)
+            },
             state_ticks: game.state_ticks,
             world_ticks: game.world_ticks,
             sector: game.sector,

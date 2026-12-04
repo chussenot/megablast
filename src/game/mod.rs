@@ -268,6 +268,14 @@ pub struct Game {
     /// The sim's own PRNG state (SplitMix64, seeded by the run seed):
     /// pours' stratified jitter (§10.3).
     rng: u64,
+    /// Rank points per sector, for the run rank (§11).
+    pub(crate) sector_points: [f32; 3],
+    /// Extends given this run (§11).
+    pub(crate) extends: u8,
+    /// Ticks the Title has been idle (attract after 20 s, §12).
+    idle_ticks: u32,
+    /// Ticks the current attract demo has run (≤ 45 s).
+    attract_ticks: u32,
 }
 
 impl Default for Game {
@@ -348,7 +356,60 @@ impl Game {
             megablast_hit: Vec::new(),
             beam_active: Vec::new(),
             rng: seed,
+            sector_points: [0.0; 3],
+            extends: 0,
+            idle_ticks: 0,
+            attract_ticks: 0,
         }
+    }
+
+    /// A digest of the whole simulated world (§13 determinism): same
+    /// binary, seed and input give the same hash.
+    pub fn state_hash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        let mut floats = vec![
+            self.scroll_y,
+            self.player.x,
+            self.player.y,
+            self.megablast.meter,
+        ];
+        floats.extend(self.enemies.iter().flat_map(|e| [e.x, e.y, e.hp]));
+        floats.extend(
+            self.enemy_bullets
+                .iter()
+                .flat_map(|b| [b.x, b.y, b.vx, b.vy]),
+        );
+        floats.extend(self.pickups.iter().flat_map(|p| [p.x, p.y]));
+        if let Some(b) = &self.boss {
+            floats.extend([b.x, b.y, b.phase_hp]);
+            floats.extend(b.parts.iter().map(|p| p.hp));
+        }
+        let bits: Vec<u32> = floats.iter().map(|v| v.to_bits()).collect();
+        bits.hash(&mut h);
+        let ids: Vec<u32> = self.enemies.iter().map(|e| e.id).collect();
+        (self.state, self.state_ticks, self.world_ticks, self.sector).hash(&mut h);
+        (self.score, self.credits, self.lives, self.player.hull).hash(&mut h);
+        (
+            self.chain.count,
+            self.chain.best,
+            self.megablast.stocks,
+            ids,
+        )
+            .hash(&mut h);
+        (
+            self.loadout.cannon_tier,
+            self.loadout.drones_owned,
+            self.rng,
+        )
+            .hash(&mut h);
+        (
+            self.pickups.len(),
+            self.enemy_bullets.len(),
+            self.beams.len(),
+        )
+            .hash(&mut h);
+        h.finish()
     }
 
     /// Uniform in [0.2, 0.8] from the sim's PRNG (a pour's `u`, §10.3).
@@ -404,6 +465,9 @@ impl Game {
     /// Advance the simulation by one fixed timestep.
     pub fn tick(&mut self, input: &Input, dt: f32) {
         self.state_ticks = self.state_ticks.saturating_add(1);
+        if self.tick_attract_clock(input) {
+            return;
+        }
         self.update_repeat(input);
         let pause = self.pressed(input, |i| i.pause);
         if self.state.in_sector() && self.pressed(input, |i| i.megablast) {
@@ -512,6 +576,7 @@ impl Game {
         self.tick_boss_rules();
         self.check_boss_defeated();
         self.tick_boss_defeated();
+        self.check_extends();
         self.raise_high_score();
     }
 
@@ -702,6 +767,9 @@ impl Game {
         let (kind, x, y) = (boss.kind, boss.x, boss.y);
         let time_s = boss.fight_ticks as f32 / 120.0;
         self.add_score(boss::defeat_score(kind));
+        if !kind.is_midboss() {
+            self.stats.boss_time_s = Some(time_s);
+        }
         self.add_hitstop(boss::defeat_hitstop(kind));
         self.events.push(GameEvent::BossDefeated {
             boss: kind,

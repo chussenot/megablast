@@ -107,6 +107,22 @@ pickups 400, beams 8.
     shows it while `Game.collect_line_y` is `Some`. Sentinel wings pay 20
     credits (§6.1), Warden pods 40, Crucible arms 60, Megalith parts 80.
 
+14. Tally (§11): `Game.tally` is built at SectorClear; lines reveal every
+    `tally::LINE_TICKS` (0.35 s) with a `TallyLine` event and their bonus
+    scored, then `TallyDone`; SectorClear leaves 3.0 s after the last line
+    (Confirm after 1.0 s reveals the rest at once). Values: `Enemies` =
+    kill % (0–100), `BossTime` = whole seconds (0 after a timeout),
+    `NoMiss` / `Untouched` = 1 when earned. At Victory `Game.tally` holds
+    the final `Lives` and `Credits` lines (already scored) and the run rank.
+15. Attract (§12, director decision 9): 20 s idle on the Title starts a
+    real run of seed `flow::ATTRACT_SEED` with `Game.attract = true`
+    (`AttractStarted`); it plays in the usual sector states, which render
+    shows as `ViewState::Attract`; `GameState::Attract` is never entered.
+    `main.rs` feeds it an Expert `Autopilot` and calls `Game::end_attract`
+    on any real key; the sim ends it after 45 s or at its game over
+    (`AttractEnded`, back to Title). Music follows the sector states.
+16. `Game::state_hash()` digests the world for determinism checks.
+
 ## Persistence (`main.rs`)
 
 `<data dir>/megablast/save.txt`: high score, volume, effects (0/1), one

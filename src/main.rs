@@ -181,6 +181,9 @@ struct App {
     /// `--autoplay`: the bot replaces keyboard input, one decision per
     /// tick.
     autopilot: Option<Autopilot>,
+    /// The attract demo's player (Expert, fixed seed; §12), while
+    /// `Game.attract` is set.
+    attract_bot: Option<Autopilot>,
     exit_after: Option<Duration>,
     /// `--max-fps`: minimum time between frames, and when the next is due.
     frame_period: Option<Duration>,
@@ -215,6 +218,7 @@ impl App {
             frame_events: Vec::new(),
             save_path,
             autopilot,
+            attract_bot: None,
             exit_after: options.exit_after,
             frame_period: options.frame_period,
             next_frame: Instant::now(),
@@ -370,7 +374,16 @@ impl ApplicationHandler for App {
             if let Some(bot) = &mut self.autopilot {
                 self.input = bot.input(&self.game);
             }
-            self.game.tick(&self.input, FIXED_DT);
+            let input = if self.game.attract {
+                let bot = self.attract_bot.get_or_insert_with(|| {
+                    Autopilot::new(megablast::game::flow::ATTRACT_SEED, Skill::Expert)
+                });
+                bot.input(&self.game)
+            } else {
+                self.attract_bot = None;
+                self.input
+            };
+            self.game.tick(&input, FIXED_DT);
             self.stats.ticks += 1;
             // Accumulate rather than clear-and-drop: Wave 5 `juice-fx`
             // reads `frame_events` at render time (see the doc comment
@@ -440,6 +453,10 @@ impl App {
             return;
         };
         if state == ElementState::Pressed {
+            // Any real key ends the attract demo (§12).
+            if self.autopilot.is_none() {
+                self.game.end_attract();
+            }
             self.held.insert(code);
         } else {
             self.held.remove(&code);

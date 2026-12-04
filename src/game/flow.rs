@@ -127,15 +127,19 @@ impl Game {
     /// The boss is gone and the pickups collected: the tally.
     pub(crate) fn clear_sector(&mut self) {
         self.boss = None;
+        self.collect_line_y = None;
         self.events.push(GameEvent::SectorCleared {
             sector: self.sector,
         });
+        self.start_tally();
         self.set_state(GameState::SectorClear);
     }
 
     pub(crate) fn tick_sector_clear(&mut self, input: &Input) {
         let skip = self.state_ticks >= CLEAR_SKIP_TICKS && self.pressed(input, |i| i.confirm);
-        if !skip && self.state_ticks < CLEAR_TICKS {
+        let done = self.tick_tally(skip);
+        self.check_extends();
+        if !done {
             return;
         }
         if levels::sector(self.sector + 1).is_some() {
@@ -146,6 +150,8 @@ impl Game {
     }
 
     fn victory(&mut self) {
+        self.final_tally();
+        self.check_extends();
         self.events.push(GameEvent::Victory { score: self.score });
         self.end_run();
         self.menu = Some(MenuView::new(MenuKind::Victory));
@@ -154,6 +160,9 @@ impl Game {
 
     /// Lives ran out.
     pub(crate) fn game_over(&mut self) {
+        if self.attract {
+            return self.end_attract();
+        }
         self.events.push(GameEvent::GameOver {
             score: self.score,
             sector: self.sector,
@@ -197,9 +206,62 @@ impl Game {
         }
     }
 
+    /// The attract clock (§12): 20 s idle on the Title starts the demo;
+    /// it ends after 45 s. Returns true when this tick changed state.
+    pub(crate) fn tick_attract_clock(&mut self, input: &Input) -> bool {
+        if self.attract {
+            self.attract_ticks += 1;
+            if self.attract_ticks >= ATTRACT_TICKS {
+                self.end_attract();
+                return true;
+            }
+            return false;
+        }
+        if self.state != GameState::Title
+            || self
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.confirm_prompt.is_some())
+        {
+            self.idle_ticks = 0;
+            return false;
+        }
+        self.idle_ticks = if input.to_bits() == 0 {
+            self.idle_ticks + 1
+        } else {
+            0
+        };
+        if self.idle_ticks < ATTRACT_IDLE_TICKS {
+            return false;
+        }
+        self.start_attract();
+        true
+    }
+
+    /// Starts the attract demo: a fixed-seed run the autopilot plays
+    /// (director decision 9). Never touches the high score.
+    pub fn start_attract(&mut self) {
+        self.idle_ticks = 0;
+        self.events.push(GameEvent::AttractStarted);
+        self.new_run(ATTRACT_SEED);
+        self.attract = true;
+        self.attract_ticks = 0;
+        self.controls_card = false;
+    }
+
+    /// Ends the demo (any real key, 45 s or its game over) → Title.
+    pub fn end_attract(&mut self) {
+        if !self.attract {
+            return;
+        }
+        self.events.push(GameEvent::AttractEnded);
+        self.go_to_title();
+    }
+
     fn go_to_title(&mut self) {
         self.menu = Some(MenuView::new(MenuKind::Title));
         self.attract = false;
+        self.idle_ticks = 0;
         self.set_state(GameState::Title);
     }
 
@@ -430,6 +492,12 @@ impl Game {
         self.shop = Some(view);
     }
 }
+
+/// Title idle before the attract demo, and the demo's length (§12).
+pub const ATTRACT_IDLE_TICKS: u32 = 20 * 120;
+pub const ATTRACT_TICKS: u32 = 45 * 120;
+/// The attract run's seed (§12).
+pub const ATTRACT_SEED: u64 = 0xA77AC7;
 
 /// Sector names (§9.4–9.6).
 pub const SECTOR_NAMES: [&str; 3] = ["HALO DRIFT", "FOUNDRY WARD", "THE CORE"];
