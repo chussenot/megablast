@@ -39,3 +39,8 @@ optional = true
 # audio callback: both are several times slower unoptimised.
 [profile.dev.package.sonomorph]
 opt-level = 3
+
+# Offline capture of a seeded autopilot run's audio (docs/AUDIO.md).
+[[bin]]
+name = "audiocap"
+required-features = ["audio"]
