@@ -439,3 +439,27 @@ fn step5_roster_sizes_and_tier_colours() {
         );
     }
 }
+
+// --------------------------------------------------------------- step 10
+
+/// A resize storm: odd, tiny and extreme sizes render without a panic or
+/// a wgpu validation error.
+#[test]
+fn step10_resize_storm() {
+    let Some(mut r) = renderer() else { return };
+    let b = scenes::build("stress").unwrap();
+    for size in [
+        [1u32, 1u32],
+        [2, 900],
+        [900, 2],
+        [451, 601],
+        [599, 801],
+        [1000, 700],
+        [37, 1913],
+        [1600, 1200],
+    ] {
+        let img = render(&mut r, &b, size);
+        assert_eq!(img.px.len() as u32, size[0] * size[1] * 4);
+    }
+    r.resize(winit::dpi::PhysicalSize::new(0, 0));
+}
