@@ -5,13 +5,25 @@ upgrade shop between levels, built in Rust with `wgpu`.
 
 _Inspired by Xenon 2 Megablast._
 
-![alt text](image.png)
+## Screenshots
+
+Captured from the real renderer with the `snapshot` tool, while the autopilot plays.
+
+| | | |
+|:-:|:-:|:-:|
+| ![Title screen](docs/screenshots/title.png) | ![Sector 1, Halo Drift](docs/screenshots/sector1.png) | ![The Warden, sector 1 boss](docs/screenshots/warden.png) |
+| **Title** | **Sector 1: Halo Drift** | **Boss: the Warden** |
+| ![Sector 2, Foundry Ward](docs/screenshots/sector2.png) | ![Sector 3, The Core](docs/screenshots/sector3.png) | ![The shop between sectors](docs/screenshots/shop.png) |
+| **Sector 2: Foundry Ward** | **Sector 3: The Core** | **Shop** |
 
 ## Controls
 
 - **Arrow keys or WASD** — move in 8 directions
-- **Space** (hold) — fire
+- **Z, J or Space** (hold) — fire
+- **Shift or L** (hold) — focus: slower, tighter fire, drones shield you
+- **X or K** — Megablast: cancels the bullets on screen into credits
 - **P or Escape** — pause
+- **Enter** to confirm in menus, **Backspace** to go back (hold it in the shop to sell)
 
 ## Design notes
 
