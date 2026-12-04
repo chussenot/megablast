@@ -27,8 +27,17 @@ moment-to-moment action.
 
 ## Building
 
+Use the mise tasks (`mise tasks` lists them all):
+
 ```bash
-cargo run --release
+mise run run          # play the game
+mise run dev          # run and restart on source changes
+mise run test         # tests (no window or GPU needed)
+mise run check        # lint + tests, as CI runs them; run before a commit
+mise run build        # optimised megablast, simbot and snapshot binaries
+mise run simbot -- --runs 20 --skill expert   # headless balance metrics
+mise run snapshot -- --scenario boss --out shots
+mise run playtest -- -t 30 -e 5               # record the autopilot under Xvfb
 ```
 
 ## Studio tooling

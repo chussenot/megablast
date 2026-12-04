@@ -3,3 +3,44 @@
 # checkout and worktree of this repo (mise 2026.9.2 or newer).
 rust = { version = "latest", mr_boxington = true }
 mr-boxington = "latest"
+watchexec = "latest"
+
+[tasks.run]
+description = "Play the game (optimised build)"
+run = "cargo run --release"
+
+[tasks.dev]
+description = "Run the game and restart it whenever the source changes"
+run = "watchexec --restart --exts rs,toml,wgsl -- cargo run"
+
+[tasks.test]
+description = "Run the tests (no window or GPU needed)"
+run = "cargo test"
+
+[tasks.fmt]
+description = "Format the source"
+run = "cargo fmt"
+
+[tasks.lint]
+description = "Check formatting and lints, as CI does"
+run = ["cargo fmt --check", "cargo clippy --all-targets -- -D warnings"]
+
+[tasks.check]
+description = "Everything CI runs: lint and tests. Run before a commit"
+depends = ["lint", "test"]
+
+[tasks.build]
+description = "Build the optimised binaries (megablast, simbot, snapshot) in target/release"
+run = "cargo build --release --bins"
+
+[tasks.simbot]
+description = "Play whole games headless and print balance metrics; extra args go to simbot (e.g. -- --runs 20 --skill expert)"
+run = "cargo run --release --bin simbot --"
+
+[tasks.snapshot]
+description = "Render PNGs offscreen with the real renderer (needs a GPU driver); extra args go to snapshot (e.g. -- --scenario boss --out shots)"
+run = "cargo run --release --bin snapshot --"
+
+[tasks.playtest]
+description = "Record the real game played by the autopilot under Xvfb; extra args go to the script (e.g. -- -t 30 -e 5)"
+run = "scripts/playtest-live.sh"
