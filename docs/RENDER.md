@@ -52,7 +52,8 @@ Fonts are `assets/fonts/*.ttf` (OFL 1.1, licences beside them), loaded with
 
 Scenes are listed in `scenes::NAMES` (gallery, showcase,
 boss_overload_focus, focus_graze, stress, roster, megablast_05/20/50,
-fx_mix(_reduced), hud_states_1-3, every screen, wipe_mid and the window
+fx_mix(_reduced), hud_states_1-3, boss_<kind>_p<n>, boss_defeat_*,
+every screen, wipe_mid and the window
 sizes). Render them with the real renderer:
 
 ```sh
