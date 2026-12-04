@@ -1,0 +1,13 @@
+score 1
+title player respawned (SFX)
+tempo 0 60
+length 0.7
+tail 0.4
+seed 1
+include sfx.inc
+master gain=4.5
+note 0 0.5 fx_sweep D4 84
+ramp fx_sweep.pitch 0 0.5 -1200 0
+note 0.2 0.3 synth_glass D6 90
+note 0.3 0.3 synth_glass E6 90
+note 0.4 0.4 synth_glass A6 100

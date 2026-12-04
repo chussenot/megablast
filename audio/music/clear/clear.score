@@ -1,0 +1,61 @@
+score 1
+title Sector clear
+# D Lydian, 132 bpm: 12 beats (5.5 s) and a 2 s tail, a one-shot. The
+# whole motif at speed, harmonised, landing on a bright D(add9,#11).
+tempo 0 132
+length 12
+tail 2
+seed 81
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=-3.8
+
+include ../shared/motif_trumpets.inc
+include ../shared/harm_horns.inc
+include ../shared/motif_lead.inc at=0 transpose=12
+note 0 0.4 kit_kick A1 120
+note 0 1 timpani D2 116
+note 0 4 strings_low D3 90
+note 0 4 strings_mid F#4 84
+note 0 4 strings_high A4 80
+note 2.5 3.5 strings_low E3 90
+note 2.5 3.5 strings_mid G#4 86
+note 2.5 3.5 strings_high B4 82
+include ../title/seq_a.inc
+include ../title/seq_a.inc at=4 transpose=2
+note 0 0.4 synth_bass D2 116
+note 1.5 0.4 synth_bass D2 108
+note 2.5 0.4 synth_bass E2 112
+note 3.5 2.5 synth_bass E2 108
+note 5 0.2 kit_tom A3 100
+note 5.25 0.2 kit_tom F#3 102
+note 5.5 0.2 kit_tom E3 104
+note 5.75 0.2 kit_tom D3 108
+note 5.5 0.5 timpani_roll A2 96
+# The landing: D Lydian, everything, and the glass running up.
+note 6 0.4 kit_kick A1 124
+note 6 0.1 kit_kick_top A3 110
+note 6 2 timpani D2 122
+note 6 6 brass_low D2 106
+note 6 6 brass_trombones A3 104
+note 6 6 brass_horns F#4 108
+note 6 6 brass_horns G#4 100
+note 6 6 brass_trumpets A4 108
+note 6 6 brass_trumpets E5 110
+note 6 6 strings_low D3 96
+note 6 6 strings_mid A3 92
+note 6 6 strings_high C#5 90
+note 6 6 strings_high F#5 88
+note 6 6 synth_pad D3 84
+note 6 6 synth_pad A3 80
+note 6 6 synth_pad E4 78
+note 6 2 synth_bass D2 118
+note 6    0.4 synth_glass D6 96
+note 6.25 0.4 synth_glass E6 92
+note 6.5  0.4 synth_glass F#6 94
+note 6.75 0.4 synth_glass G#6 92
+note 7    0.4 synth_glass A6 98
+note 7.25 0.4 synth_glass C#7 92
+note 7.5  1.5 synth_glass E7 100
+ramp master.gain 9 12 0 -14 smooth

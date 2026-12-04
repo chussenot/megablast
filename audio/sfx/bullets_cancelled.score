@@ -1,0 +1,14 @@
+score 1
+title bullets cancelled (SFX)
+tempo 0 60
+length 0.5
+tail 0.3
+seed 1
+include sfx.inc
+master gain=-1.5
+note 0 0.4 fx_air 60 96
+note 0 0.1 synth_glass D6 90
+note 0.06 0.1 synth_glass F#6 90
+note 0.12 0.1 synth_glass A6 94
+note 0.18 0.1 synth_glass C#7 94
+note 0.24 0.3 synth_glass E7 100

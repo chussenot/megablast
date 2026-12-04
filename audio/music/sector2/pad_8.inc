@@ -1,0 +1,22 @@
+# The pad under the groove's eight bars: G G F/G G C/G G F D.
+note 0  10 synth_pad G3 72
+note 0  10 synth_pad D4 68
+note 0  10 synth_pad B4 64
+note 10 5  synth_pad F3 72
+note 10 5  synth_pad C4 68
+note 10 5  synth_pad A4 64
+note 15 5  synth_pad G3 72
+note 15 5  synth_pad D4 68
+note 15 5  synth_pad B4 64
+note 20 5  synth_pad G3 72
+note 20 5  synth_pad C4 68
+note 20 5  synth_pad E4 64
+note 25 5  synth_pad G3 72
+note 25 5  synth_pad D4 68
+note 25 5  synth_pad B4 64
+note 30 5  synth_pad F3 72
+note 30 5  synth_pad C4 68
+note 30 5  synth_pad A4 64
+note 35 5  synth_pad F#3 74
+note 35 5  synth_pad A3 70
+note 35 5  synth_pad D4 66

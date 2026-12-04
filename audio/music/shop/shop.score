@@ -1,0 +1,102 @@
+score 1
+title Dockside (shop)
+# F Lydian at 96 bpm, written swing (0.67/0.33), on keys; 112 beats
+# (1:10), a seamless loop. The calm between sectors: the motif relaxed.
+# A 0 | A' 32 | B 64 | A'' 96
+tempo 0 96
+length 112
+loop on
+seed 61
+include ../shared/desk.inc
+include ../shared/synths.inc
+master gain=1.7
+
+# --- A (8 bars): piano states the motif, swung, twice.
+include phrase.inc
+include motif_keys.inc
+include motif_keys.inc at=16 transpose=-2
+note 0 32 electronic_air 60 60
+
+# --- A' (8 bars): the tine and glass take the tune; the pad comes in.
+include phrase.inc at=32
+note 32.67 0.33 band_piano_tine F5 86
+note 33   1.67 band_piano_tine G5 92
+note 34.67 1.33 band_piano_tine C6 96
+note 40   0.67 synth_glass B5 80
+note 40.67 0.33 synth_glass C6 76
+note 41   3    synth_glass G6 86
+include motif_keys.inc at=48 transpose=-5
+note 56.67 0.33 band_piano_tine B5 84
+note 57   2.67 band_piano_tine C6 90
+note 32 8 synth_pad F3 60
+note 32 8 synth_pad C4 56
+note 32 8 synth_pad E4 54
+note 40 8 synth_pad E3 60
+note 40 8 synth_pad B3 56
+note 48 8 synth_pad D3 60
+note 48 8 synth_pad A3 56
+note 56 8 synth_pad C3 60
+note 56 8 synth_pad G3 56
+
+# --- B (8 bars): to the flat side and back: Bbmaj7 Am7 Gm7 C, Dm7 G Bbmaj7 C.
+include drums.inc at=64
+include drums.inc at=68
+include drums.inc at=72
+include drums.inc at=76
+include drums.inc at=80
+include drums.inc at=84
+include drums.inc at=88
+include drums.inc at=92
+include bass.inc at=64 transpose=5
+include bass.inc at=68 transpose=4
+include bass.inc at=72 transpose=2
+include bass.inc at=76 transpose=-5
+include bass.inc at=80 transpose=-3
+include bass.inc at=84 transpose=2
+include bass.inc at=88 transpose=5
+include bass.inc at=92 transpose=-5
+include comp_maj7.inc at=64 transpose=5
+include comp_m7.inc at=68 transpose=5
+include comp_m7.inc at=72 transpose=3
+include comp_maj7.inc at=76 transpose=-5
+include comp_m7.inc at=80 transpose=-2
+include comp_maj7.inc at=84 transpose=2
+include comp_maj7.inc at=88 transpose=5
+include comp_maj7.inc at=92 transpose=-5
+# The call alone, answered by a sigh instead of the answer.
+note 64   0.67 band_piano D5 92
+note 64.67 0.33 band_piano E5 84
+note 65   2    band_piano A5 98
+note 67.67 0.33 band_piano G5 80
+note 68   2    band_piano E5 86
+note 72   0.67 band_piano C5 92
+note 72.67 0.33 band_piano D5 84
+note 73   2    band_piano G5 98
+note 75.67 0.33 band_piano F5 80
+note 76   2    band_piano E5 86
+note 80 0.67 band_piano_tine A5 84
+note 80.67 0.33 band_piano_tine B5 80
+note 81 3 band_piano_tine E6 88
+note 88 8 synth_pad Bb2 60
+note 88 8 synth_pad F3 56
+note 88 8 synth_pad D4 54
+
+# --- A'' (4 bars): the motif once more on piano and tine together, then
+# the bar that hands back to the top.
+include drums.inc at=96
+include drums.inc at=100
+include drums.inc at=104
+include drums.inc at=108
+include bass.inc at=96
+include bass.inc at=100
+include bass.inc at=104 transpose=-1
+include bass.inc at=108 transpose=-5
+include comp_maj7.inc at=96
+include comp_maj7.inc at=100 transpose=2
+include comp_m7.inc at=104
+include comp_maj7.inc at=108 transpose=-5
+include motif_keys.inc at=96
+note 97 1.67 band_piano_tine C6 86
+note 99.67 2.33 band_piano_tine G6 90
+note 104 4 synth_glass E6 70
+note 108 4 synth_glass G6 66

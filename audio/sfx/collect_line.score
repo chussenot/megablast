@@ -1,0 +1,17 @@
+score 1
+title collect line (SFX)
+tempo 0 60
+length 0.5
+tail 0.3
+seed 1
+include sfx.inc
+master gain=-2.5
+note 0 0.08 synth_glass D6 90
+note 0.05 0.08 synth_glass E6 90
+note 0.1 0.08 synth_glass F#6 92
+note 0.15 0.08 synth_glass G#6 92
+note 0.2 0.08 synth_glass A6 94
+note 0.25 0.08 synth_glass B6 94
+note 0.3 0.08 synth_glass C#7 96
+note 0.35 0.3 synth_glass D7 100
+note 0 0.4 fx_air 60 70

@@ -1,0 +1,21 @@
+# Section A's chords on the pad: E F#/E E F#/E C#m7 G#m7 B F#.
+note 0  8 synth_pad E3 70
+note 0  8 synth_pad B3 66
+note 0  4 synth_pad D#4 62
+note 4  4 synth_pad C#4 62
+note 8  4 synth_pad G#3 64
+note 8  4 synth_pad D#4 62
+note 12 4 synth_pad A#3 64
+note 12 4 synth_pad C#4 62
+note 16 4 synth_pad C#3 70
+note 16 4 synth_pad G#3 66
+note 16 4 synth_pad B3 62
+note 20 4 synth_pad G#3 70
+note 20 4 synth_pad D#4 66
+note 20 4 synth_pad F#4 62
+note 24 4 synth_pad B2 70
+note 24 4 synth_pad F#3 66
+note 24 4 synth_pad D#4 62
+note 28 4 synth_pad F#3 70
+note 28 4 synth_pad A#3 66
+note 28 4 synth_pad C#4 62

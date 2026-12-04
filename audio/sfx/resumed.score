@@ -1,0 +1,10 @@
+score 1
+title resumed (SFX)
+tempo 0 60
+length 0.15
+tail 0.1
+seed 1
+include sfx.inc
+master gain=10.4
+note 0 0.05 fx_blip D5 86
+note 0.07 0.07 fx_blip A5 90

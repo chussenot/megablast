@@ -1,0 +1,297 @@
+score 1
+title Warden Protocol (boss)
+# D Phrygian dominant at 144 bpm, mostly 7/8 (2+2+3); 204 beats (1:25), a loop.
+# The motif's twist D-Eb-A / G#-A-Eb5 in 7/8 on brass. Darkness used here,
+# and only here and at defeat.
+# Intro 0 | A1 14 | A2 42 | B (4/4) 70 | C on Eb 102 | climax 130
+# | overload (4/4) 158 | turn 190
+tempo 0 144
+length 204
+loop on
+seed 51
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=-0.5
+
+# --- Intro (4 bars of 7/8): timpani on the 2+2+3, a low pedal, the call.
+note 0 14 brass_low D2 96
+note 0 14 strings_low_trem D3 88
+note 0 14 strings_bass D2 90
+note 0 14 electronic_drone D2 96
+ramp strings_low_trem.gain 0 14 -6 0
+note 0 0.8 timpani D2 100
+note 1 0.8 timpani D2 100
+note 2 0.8 timpani D2 118
+note 3.5 0.8 timpani D2 100
+note 4.5 0.8 timpani D2 100
+note 5.5 0.8 timpani D2 118
+note 7 0.8 timpani D2 100
+note 8 0.8 timpani D2 100
+note 9 0.8 timpani D2 118
+note 10.5 0.8 timpani D2 100
+note 11.5 0.8 timpani D2 100
+note 12.5 0.8 timpani D2 118
+note 7 0.5 brass_trombones D3 104
+note 7.5 0.5 brass_trombones Eb3 100
+note 8 1 brass_trombones A3 112
+note 10.5 3.5 timpani_roll D2 90
+ramp timpani_roll.gain 10.5 14 -12 0
+
+# --- A1 (8 bars): the riff; the motif on horns, then low on trombones.
+include riff_8.inc at=14
+include motif_horns.inc at=14
+include motif_horns.inc at=21
+include motif_trombones.inc at=28 transpose=-12
+include motif_trombones.inc at=35 transpose=-11
+note 14 14 strings_low D3 84
+note 14 14 strings_mid A3 80
+note 28 7 strings_low D3 86
+note 28 7 strings_mid Bb3 82
+note 35 7 strings_low Eb3 88
+note 35 7 strings_mid G3 84
+
+# --- A2 (8 bars): spiccato; trumpets and lead state it, horns a minor
+# third below (the diminished colour).
+include riff_8.inc at=42
+include spic_8.inc at=42
+include motif_trumpets.inc at=42
+include motif_lead.inc at=42
+include motif_horns.inc at=42 transpose=-3
+include motif_trumpets.inc at=49
+include motif_horns.inc at=49 transpose=-3
+include motif_trumpets.inc at=56
+include motif_lead.inc at=56
+include motif_horns.inc at=56 transpose=-3
+include motif_trumpets.inc at=63 transpose=1
+include motif_horns.inc at=63 transpose=-2
+
+# --- B (8 bars of 4/4, half time): Bb A Gm A, the motif stretched on the
+# low brass, a dark pad.
+include drums_44.inc at=70
+include drums_44.inc at=74
+include drums_44.inc at=78
+include drums_44.inc at=82
+include drums_44.inc at=86
+include drums_44.inc at=90
+include drums_44.inc at=94
+include drums_44.inc at=98
+include bass_44.inc at=70 transpose=-4
+include bass_44.inc at=74 transpose=-5
+include bass_44.inc at=78 transpose=-7
+include bass_44.inc at=82 transpose=-5
+include bass_44.inc at=86 transpose=-4
+include bass_44.inc at=90 transpose=-5
+include bass_44.inc at=94 transpose=-7
+include bass_44.inc at=98 transpose=-5
+note 70 4 synth_pad Bb2 78
+note 70 4 synth_pad F3 74
+note 70 4 synth_pad D4 70
+note 74 4 synth_pad A2 78
+note 74 4 synth_pad C#3 74
+note 74 4 synth_pad E4 70
+note 78 4 synth_pad G2 78
+note 78 4 synth_pad D3 74
+note 78 4 synth_pad Bb3 70
+note 82 4 synth_pad A2 78
+note 82 4 synth_pad C#3 74
+note 82 4 synth_pad E4 70
+note 86 4 strings_low Bb2 84
+note 86 4 strings_mid F3 80
+note 86 4 strings_high D4 76
+note 90 4 strings_low A2 84
+note 90 4 strings_mid C#4 80
+note 90 4 strings_high E4 76
+note 94 4 strings_low G2 86
+note 94 4 strings_mid D4 82
+note 94 4 strings_high Bb4 78
+note 98 4 strings_low A2 88
+note 98 4 strings_mid C#4 84
+note 98 4 strings_high G4 80
+note 70 2 brass_trombones D3 104
+note 72 2 brass_trombones Eb3 100
+note 74 4 brass_trombones A3 110
+note 78 2 brass_trombones G#3 100
+note 80 2 brass_trombones A3 104
+note 82 4 brass_trombones Eb4 112
+note 86 2 brass_horns D4 106
+note 88 2 brass_horns Eb4 102
+note 90 4 brass_horns A4 112
+note 94 2 brass_horns G#4 102
+note 96 2 brass_horns A4 106
+note 98 4 brass_horns Eb5 114
+note 70 1 timpani Bb1 112
+note 78 1 timpani G2 108
+note 86 1 timpani Bb1 112
+note 94 1 timpani G2 108
+note 98 4 timpani_roll A2 96
+
+# --- C (8 bars of 7/8): the whole fight a semitone up, on Eb, then E.
+include riff_8.inc at=102 transpose=1
+include motif_lead.inc at=102 transpose=1
+include motif_trumpets.inc at=109 transpose=1
+include motif_horns.inc at=109 transpose=-2
+include motif_lead.inc at=116 transpose=1
+include motif_trumpets.inc at=123 transpose=2
+include motif_horns.inc at=123 transpose=-1
+note 102 14 strings_low_trem Eb3 86
+note 102 14 strings_mid_trem Bb3 82
+note 116 7 strings_low_trem Eb3 88
+note 116 7 strings_mid_trem A3 84
+note 123 7 strings_low_trem E3 90
+note 123 7 strings_mid_trem G#3 86
+note 123 7 strings_high_trem D5 82
+
+# --- Climax (8 bars of 7/8): everything; the motif in four octaves of brass.
+include riff_8.inc at=130
+include spic_8.inc at=130
+include motif_trumpets.inc at=130
+include motif_lead.inc at=130
+include motif_horns.inc at=130 transpose=-3
+include motif_trombones.inc at=130 transpose=-12
+note 130 1 timpani D2 120
+note 133 1 timpani A2 112
+include motif_trumpets.inc at=137
+include motif_lead.inc at=137
+include motif_horns.inc at=137 transpose=-3
+include motif_trombones.inc at=137 transpose=-12
+note 137 1 timpani D2 120
+note 140 1 timpani A2 112
+include motif_trumpets.inc at=144
+include motif_lead.inc at=144
+include motif_horns.inc at=144 transpose=-3
+include motif_trombones.inc at=144 transpose=-12
+note 144 1 timpani D2 120
+note 147 1 timpani A2 112
+include motif_trumpets.inc at=151
+include motif_lead.inc at=151
+include motif_horns.inc at=151 transpose=-3
+include motif_trombones.inc at=151 transpose=-12
+note 151 1 timpani D2 120
+note 154 1 timpani A2 112
+note 130 14 strings_high_trem D5 84
+note 130 14 strings_high_trem F#5 80
+note 144 7 strings_high_trem Eb5 86
+note 144 7 strings_high_trem G5 82
+note 151 7 strings_high_trem D5 88
+note 151 7 strings_high_trem A5 84
+note 130 28 brass_low D2 100
+
+# --- Overload (8 bars of 4/4, double time): sixteenths, the call in
+# staccato bursts, the riff's notes as eighths.
+include drums_double.inc at=158
+include seq.inc at=158 transpose=0
+note 158.0 0.3 synth_bass 38 118
+note 158.5 0.3 synth_bass 38 94
+note 159.0 0.3 synth_bass 38 118
+note 159.5 0.3 synth_bass 38 94
+note 160.0 0.3 synth_bass 38 118
+note 160.5 0.3 synth_bass 38 94
+note 161.0 0.3 synth_bass 38 118
+note 161.5 0.3 synth_bass 38 94
+include drums_double.inc at=162
+include seq.inc at=162 transpose=0
+note 162.0 0.3 synth_bass 38 118
+note 162.5 0.3 synth_bass 38 94
+note 163.0 0.3 synth_bass 38 118
+note 163.5 0.3 synth_bass 38 94
+note 164.0 0.3 synth_bass 38 118
+note 164.5 0.3 synth_bass 38 94
+note 165.0 0.3 synth_bass 38 118
+note 165.5 0.3 synth_bass 38 94
+include drums_double.inc at=166
+include seq.inc at=166 transpose=1
+note 166.0 0.3 synth_bass 39 118
+note 166.5 0.3 synth_bass 39 94
+note 167.0 0.3 synth_bass 39 118
+note 167.5 0.3 synth_bass 39 94
+note 168.0 0.3 synth_bass 39 118
+note 168.5 0.3 synth_bass 39 94
+note 169.0 0.3 synth_bass 39 118
+note 169.5 0.3 synth_bass 39 94
+include drums_double.inc at=170
+include seq.inc at=170 transpose=1
+note 170.0 0.3 synth_bass 39 118
+note 170.5 0.3 synth_bass 39 94
+note 171.0 0.3 synth_bass 39 118
+note 171.5 0.3 synth_bass 39 94
+note 172.0 0.3 synth_bass 39 118
+note 172.5 0.3 synth_bass 39 94
+note 173.0 0.3 synth_bass 39 118
+note 173.5 0.3 synth_bass 39 94
+include drums_double.inc at=174
+include seq.inc at=174 transpose=0
+note 174.0 0.3 synth_bass 38 118
+note 174.5 0.3 synth_bass 38 94
+note 175.0 0.3 synth_bass 38 118
+note 175.5 0.3 synth_bass 38 94
+note 176.0 0.3 synth_bass 38 118
+note 176.5 0.3 synth_bass 38 94
+note 177.0 0.3 synth_bass 38 118
+note 177.5 0.3 synth_bass 38 94
+include drums_double.inc at=178
+include seq.inc at=178 transpose=0
+note 178.0 0.3 synth_bass 38 118
+note 178.5 0.3 synth_bass 38 94
+note 179.0 0.3 synth_bass 38 118
+note 179.5 0.3 synth_bass 38 94
+note 180.0 0.3 synth_bass 38 118
+note 180.5 0.3 synth_bass 38 94
+note 181.0 0.3 synth_bass 38 118
+note 181.5 0.3 synth_bass 38 94
+include drums_double.inc at=182
+include seq.inc at=182 transpose=-2
+note 182.0 0.3 synth_bass 36 118
+note 182.5 0.3 synth_bass 36 94
+note 183.0 0.3 synth_bass 36 118
+note 183.5 0.3 synth_bass 36 94
+note 184.0 0.3 synth_bass 36 118
+note 184.5 0.3 synth_bass 36 94
+note 185.0 0.3 synth_bass 36 118
+note 185.5 0.3 synth_bass 36 94
+include drums_double.inc at=186
+include seq.inc at=186 transpose=-1
+note 186.0 0.3 synth_bass 37 118
+note 186.5 0.3 synth_bass 37 94
+note 187.0 0.3 synth_bass 37 118
+note 187.5 0.3 synth_bass 37 94
+note 188.0 0.3 synth_bass 37 118
+note 188.5 0.3 synth_bass 37 94
+note 189.0 0.3 synth_bass 37 118
+note 189.5 0.3 synth_bass 37 94
+note 158 0.25 brass_trumpets_stac D5 112
+note 158.25 0.25 brass_trumpets_stac Eb5 106
+note 158.5 0.5 brass_trumpets_stac A5 118
+note 166 0.25 brass_trumpets_stac Eb5 112
+note 166.25 0.25 brass_trumpets_stac E5 106
+note 166.5 0.5 brass_trumpets_stac Bb5 118
+note 174 0.25 brass_trumpets_stac D5 112
+note 174.25 0.25 brass_trumpets_stac Eb5 106
+note 174.5 0.5 brass_trumpets_stac A5 118
+note 175.5 0.25 brass_trumpets_stac G#4 110
+note 175.75 0.25 brass_trumpets_stac A4 106
+note 176 0.5 brass_trumpets_stac Eb5 118
+note 182 4 brass_trombones C4 108
+note 186 4 brass_trombones C#4 112
+note 182 4 brass_horns E4 104
+note 186 4 brass_horns E4 108
+note 158 16 strings_low_trem D3 84
+note 174 8 strings_low_trem D3 86
+note 182 4 strings_low_trem C3 88
+note 186 4 strings_low_trem C#3 92
+ramp synth_sequence.cutoff 158 190 -0.6 0.6
+ramp synth_sequence.cutoff 190 190.1 0.6 0
+
+# --- Turn (4 bars of 7/8): the riff alone with timpani, back to the pedal.
+include drums.inc at=190
+include drums.inc at=193.5
+include drums.inc at=197
+include drums.inc at=200.5
+include bass.inc at=190
+include bass.inc at=193.5
+include bass.inc at=197
+include bass.inc at=200.5
+note 190 14 brass_low D2 92
+note 190 14 strings_bass D2 86
+note 197 7 strings_low_trem D3 80
+note 200.5 3.5 timpani_roll D2 90
