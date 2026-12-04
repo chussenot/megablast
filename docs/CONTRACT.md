@@ -125,6 +125,9 @@ pickups 400, beams 8.
 17. Balance pass (simbot, 40 runs per skill): Crucible phase HP is
     2400 / 2720 / 2240 (§10.3 ×0.8) and Megalith 3360 / 4080 / 3360
     (§10.4 ×0.6; Overload still exposes the final fifth of phase 3).
+18. QA balance pass (PLAYTEST_REPORT.md, corrected autopilot): the second
+    extend is at 400,000 (`tally::EXTENDS`, was 700,000) so the average
+    player's §13 hull budget (3 ships + 2 extends + Repairs) is reachable.
 
 ## Persistence (`main.rs`)
 
