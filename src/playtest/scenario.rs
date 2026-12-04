@@ -14,9 +14,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::events::GameEvent;
-use crate::game::{enemies, Game, GameState, Input};
-use crate::levels::EnemyKind;
-use crate::playtest::autopilot::{LAST_LEVEL, SHOP_LEAVE_SLOT};
+use crate::game::{shop, Game, GameState, Input, PlayPhase};
+use crate::playtest::autopilot::LAST_LEVEL;
 use crate::playtest::{Autopilot, Skill};
 use crate::FIXED_DT;
 
@@ -39,7 +38,7 @@ pub enum Scenario {
     /// game with a boss spawned directly.
     Boss,
     /// Play until Game Over (anchor; use `--skill novice` for a natural
-    /// one). Fallback: a fresh game on its last life at 10 HP with the
+    /// one). Fallback: a fresh game on its last life on its last hull segment with the
     /// ship left idle until it dies; if even that times out, the state is
     /// set to GameOver directly.
     GameOver,
@@ -211,7 +210,7 @@ impl Director {
             i
         } else if self.idle {
             Input {
-                fire: self.game.state == GameState::Playing,
+                fire: self.game.state.in_sector(),
                 ..Input::default()
             }
         } else {
@@ -219,7 +218,7 @@ impl Director {
             let browsing_shop = self.scenario == Scenario::Shop
                 && self.anchor.is_some()
                 && self.game.state == GameState::Shop;
-            if browsing_shop && input.fire && self.game.shop_cursor == SHOP_LEAVE_SLOT {
+            if browsing_shop && input.confirm && shop_cursor(&self.game) == shop::LAUNCH {
                 input = Input::default();
             }
             input
@@ -240,7 +239,7 @@ impl Director {
     fn set_anchor(&mut self) {
         self.anchor = Some(self.tick);
         if let Some(cash) = self.anchor_cash {
-            self.game.shop.cash = cash;
+            self.game.credits = cash;
         }
     }
 
@@ -248,11 +247,7 @@ impl Director {
         match self.scenario {
             Scenario::Run | Scenario::Title | Scenario::Pause => true,
             Scenario::Shop => self.game.state == GameState::Shop,
-            Scenario::Boss => self
-                .game
-                .enemies
-                .iter()
-                .any(|e| e.kind == EnemyKind::Boss && e.y >= 0.0),
+            Scenario::Boss => self.game.boss.as_ref().is_some_and(|b| b.y >= 0.0),
             Scenario::GameOver => self.game.state == GameState::GameOver,
             Scenario::Victory => self.game.state == GameState::Victory,
         }
@@ -267,7 +262,10 @@ impl Director {
             // Game-over fallback still waiting for the idle ship to die.
             if self.scenario == Scenario::GameOver && self.tick - started >= self.search_ticks {
                 self.game.state = GameState::GameOver;
-                self.game.events.push(GameEvent::GameOver);
+                self.game.events.push(GameEvent::GameOver {
+                    score: self.game.score,
+                    sector: self.game.sector,
+                });
                 self.provenance.push_str("; state forced to GameOver");
                 self.set_anchor();
             }
@@ -286,32 +284,24 @@ impl Director {
         let how = match self.scenario {
             Scenario::Shop => {
                 game.state = GameState::Shop;
-                game.shop.cash = 1250;
+                game.credits = 1250;
                 "fresh game put straight into the level-1 shop with 1250 credits"
             }
             Scenario::Boss => {
-                game.state = GameState::Playing;
-                let (px, py) = (game.player.x, game.player.y);
-                game.enemies.push(enemies::spawn(
-                    EnemyKind::Boss,
-                    crate::game::PLAYFIELD_WIDTH / 2.0,
-                    -60.0,
-                    px,
-                    py,
-                ));
+                game.state = GameState::Playing(PlayPhase::Boss);
+                game.boss = Some(crate::game::Boss::legacy(crate::levels::BossKind::Warden));
                 "fresh game with a boss spawned directly"
             }
             Scenario::GameOver => {
-                game.state = GameState::Playing;
-                game.player.lives = 1;
-                game.player.hp = 10.0;
+                game.state = GameState::Playing(PlayPhase::Waves);
+                game.lives = 1;
+                game.player.hull = 1;
                 self.idle = true;
-                "fresh game on its last life at 10 HP, ship left idle until hit"
+                "fresh game on its last life on its last hull segment, ship left idle until hit"
             }
             Scenario::Victory => {
                 game.state = GameState::Shop;
-                game.level = LAST_LEVEL;
-                game.shop_cursor = SHOP_LEAVE_SLOT;
+                game.sector = LAST_LEVEL as u8;
                 "fresh game put in the final shop with the cursor on Leave"
             }
             Scenario::Run | Scenario::Title | Scenario::Pause => unreachable!("never anchored"),
@@ -322,6 +312,10 @@ impl Director {
             self.set_anchor();
         }
     }
+}
+
+fn shop_cursor(game: &Game) -> u8 {
+    game.shop.as_ref().map_or(0, |s| s.cursor)
 }
 
 #[cfg(test)]
@@ -351,7 +345,7 @@ mod tests {
         for _ in 0..300 {
             d.step();
         }
-        assert_eq!(d.game.state, GameState::Menu);
+        assert_eq!(d.game.state, GameState::Title);
         assert_eq!(d.scenario_tick(), Some(300));
     }
 
@@ -361,7 +355,7 @@ mod tests {
         for _ in 0..240 {
             d.step();
         }
-        assert_eq!(d.game.state, GameState::Playing);
+        assert!(d.game.state.in_sector());
         d.press_pause();
         d.step();
         assert_eq!(d.game.state, GameState::Paused);
@@ -372,20 +366,20 @@ mod tests {
         d.resume();
         d.step();
         d.step();
-        assert_eq!(d.game.state, GameState::Playing);
+        assert!(d.game.state.in_sector());
     }
 
     #[test]
     fn boss_scenario_reaches_the_boss_by_playing() {
         let d = run_until_anchor(Scenario::Boss, Skill::Expert, 40_000);
         assert_eq!(d.provenance(), "natural");
-        assert!(d.game.enemies.iter().any(|e| e.kind == EnemyKind::Boss));
+        assert!(d.game.boss.is_some());
     }
 
     #[test]
     fn shop_scenario_shops_but_never_leaves() {
         let mut d = Director::new(Scenario::Shop, 1, Skill::Expert, 50);
-        d.set_anchor_cash(Some(800));
+        d.set_anchor_cash(Some(1000));
         while d.anchor().is_none() {
             d.step();
         }
@@ -393,10 +387,10 @@ mod tests {
             d.step();
         }
         assert_eq!(d.game.state, GameState::Shop);
-        assert_eq!(d.game.shop_cursor, SHOP_LEAVE_SLOT);
-        assert_eq!(d.game.loadout.cannon_tier, 2, "800 buys the 300 cannon");
-        assert_eq!(d.game.loadout.drones, 1, "...then a 500 drone");
-        assert_eq!(d.game.shop.cash, 0);
+        assert_eq!(shop_cursor(&d.game), shop::LAUNCH);
+        assert_eq!(d.game.loadout.cannon_tier, 2, "1000 buys the 600 cannon");
+        assert_eq!(d.game.loadout.drones_owned, 1, "...then a 400 drone");
+        assert_eq!(d.game.credits, 0);
     }
 
     #[test]
@@ -406,7 +400,7 @@ mod tests {
         assert!(d.provenance().starts_with("constructed"));
 
         let d = run_until_anchor(Scenario::Boss, Skill::Expert, 50);
-        assert!(d.game.enemies.iter().any(|e| e.kind == EnemyKind::Boss));
+        assert!(d.game.boss.is_some());
 
         let d = run_until_anchor(Scenario::Victory, Skill::Expert, 50);
         assert_eq!(d.game.state, GameState::Victory);

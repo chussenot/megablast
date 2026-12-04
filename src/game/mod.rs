@@ -1,93 +1,260 @@
-//! `Game`: top-level simulation state, the fixed-tick `tick()` entry
-//! point, and the explicit state machine
-//! (`Menu -> Playing <-> Paused -> Shop -> Playing... -> GameOver/Victory`).
-//! No wgpu/winit/IO types anywhere under `src/game/` -- headless-testable.
+//! `Game`: top-level simulation state, the fixed-tick `tick()` entry point
+//! and the state machine (GAMEPLAY_DESIGN.md §12). No wgpu/winit/IO types
+//! anywhere under `src/game/`: headless-testable and deterministic.
 //!
-//! Wiring/state-machine owner: bootstrap. This file's `mod` layout,
-//! struct shapes, and `tick()` dispatch are fixed for the whole build --
-//! no wave task edits this file. Every wave implements the real body of
-//! the functions it calls, inside the files it owns.
+//! Every `pub` field here and on the structs it owns is the frozen
+//! render/audio contract of §14 (see docs/CONTRACT.md).
 
+pub mod boss;
+pub mod bullets;
+pub mod damage;
 pub mod enemies;
+pub mod flow;
+pub mod megablast;
+pub mod menu;
+pub mod pickups;
 pub mod player;
 pub mod shop;
+pub mod tally;
+pub mod telegraph;
+pub mod telemetry;
+pub mod waves;
 pub mod weapons;
 
 mod collide;
-mod waves;
 
-use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
+use crate::events::{GameEvent, KillCause};
+use crate::levels::{self, Edge, Pace};
 
-use crate::events::GameEvent;
-use crate::levels;
+pub use boss::{Boss, Capsule, Part, PartId, PartKind};
+pub use bullets::{Beam, BeamKind, BeamState, Bullet, BulletKind};
+pub use enemies::Enemy;
+pub use megablast::{Chain, Megablast, Shockwave};
+pub use menu::{MenuItem, MenuKind, MenuView};
+pub use pickups::{Pickup, PickupKind};
+pub use player::{InvulnCause, Player};
+pub use shop::{Item, ItemView, ShopView};
+pub use tally::{Rank, Tally, TallyLine};
+pub use telegraph::{PrimKind, Telegraph, TelegraphPrim, TelegraphShape};
+pub use telemetry::Telemetry;
+pub use waves::EdgeWarning;
+pub use weapons::{Drone, Loadout, Shot, Weapon};
 
-/// Logical portrait playfield (spec: 600x800, letterboxed -- never scaled
-/// in simulation space).
+/// Logical portrait playfield (600×800, y down).
 pub const PLAYFIELD_WIDTH: f32 = 600.0;
 pub const PLAYFIELD_HEIGHT: f32 = 800.0;
 
-const CONTACT_DAMAGE: f32 = 25.0;
-const TOTAL_LEVELS: usize = 2;
+/// Shots are culled outside [−16, 616]×[−16, 816] (§3).
+const SHOT_CULL_MARGIN: f32 = 16.0;
+/// Bullets are culled 24 px + r outside the field, or after 12 s (§8 rule 8).
+const BULLET_CULL_MARGIN: f32 = 24.0;
+const BULLET_LIFETIME: u16 = 12 * 120;
+/// Enemies are culled 48 px outside after entering, or 12 s without
+/// entering (§7.3 rule 4).
+const ENEMY_CULL_MARGIN: f32 = 48.0;
+const ENEMY_ENTRY_LIMIT: u32 = 12 * 120;
+/// Chips are lost below this y (§6.2).
+const PICKUP_LOST_Y: f32 = 820.0;
+/// Vacuum homing speed (§6.2).
+const VACUUM_SPEED: f32 = 900.0;
+/// BossDefeated lingers this long after the explosion chain.
+const DEFEAT_LINGER_TICKS: u32 = 120;
+const STARTING_LIVES: u8 = 3;
+pub const DEFAULT_VOLUME: u8 = 8;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// Input level states for one tick (§1). Written by `main.rs`, the
+/// autopilot or a replay.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Input {
     pub up: bool,
     pub down: bool,
     pub left: bool,
     pub right: bool,
     pub fire: bool,
+    pub focus: bool,
+    pub megablast: bool,
     pub pause: bool,
+    pub confirm: bool,
+    pub back: bool,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+impl Input {
+    /// Every button held: the `prev_input` mask set on state changes so a
+    /// button held across a transition never reads as a fresh press.
+    pub const ALL_HELD: Input = Input {
+        up: true,
+        down: true,
+        left: true,
+        right: true,
+        fire: true,
+        focus: true,
+        megablast: true,
+        pause: true,
+        confirm: true,
+        back: true,
+    };
+
+    /// Packs the ten buttons into a `u16` (bit order = field order).
+    pub fn to_bits(self) -> u16 {
+        [
+            self.up,
+            self.down,
+            self.left,
+            self.right,
+            self.fire,
+            self.focus,
+            self.megablast,
+            self.pause,
+            self.confirm,
+            self.back,
+        ]
+        .iter()
+        .enumerate()
+        .fold(0, |acc, (i, &b)| acc | ((b as u16) << i))
+    }
+
+    pub fn from_bits(bits: u16) -> Input {
+        let b = |i: u16| bits & (1 << i) != 0;
+        Input {
+            up: b(0),
+            down: b(1),
+            left: b(2),
+            right: b(3),
+            fire: b(4),
+            focus: b(5),
+            megablast: b(6),
+            pause: b(7),
+            confirm: b(8),
+            back: b(9),
+        }
+    }
+}
+
+/// Sub-states of a sector in play (§12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlayPhase {
+    Waves,
+    MidBossGate,
+    MidBossWarning,
+    MidBoss,
+    BossGate,
+    BossWarning,
+    Boss,
+    BossDefeated,
+}
+
+/// The state machine of §12.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GameState {
     #[default]
-    Menu,
-    Playing,
+    Title,
+    Attract,
+    SectorIntro,
+    Playing(PlayPhase),
     Paused,
+    SectorClear,
     Shop,
     GameOver,
     Victory,
 }
 
+impl GameState {
+    pub fn is_playing(self) -> bool {
+        matches!(self, GameState::Playing(_))
+    }
+
+    /// SectorIntro or Playing: the sector's world is running.
+    pub fn in_sector(self) -> bool {
+        matches!(self, GameState::SectorIntro | GameState::Playing(_))
+    }
+}
+
+/// One-time tutorial hints (§9.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Hint {
+    Focus,
+    Megablast,
+    Graze,
+    CollectLine,
+    RearWarning,
+    PowerCore,
+}
+
 pub struct Game {
-    /// Drained every tick by the frame loop in `main.rs` -- see
-    /// `events.rs` for the emission/drain contract.
+    /// Drained by the frame loop every frame (see `events.rs`).
     pub events: Vec<GameEvent>,
     pub state: GameState,
-    pub player: player::Player,
-    pub loadout: weapons::Loadout,
-    pub enemies: Vec<enemies::Enemy>,
-    pub player_shots: Vec<weapons::Shot>,
-    pub enemy_bullets: Vec<enemies::Bullet>,
-    pub pickups: Vec<enemies::Pickup>,
-    pub shop: shop::Shop,
-    pub score: u32,
-    pub level: usize,
+    /// Ticks since `state` last changed.
+    pub state_ticks: u32,
+    /// Advances only on unpaused, non-hitstop ticks (§14.2 #2).
+    pub world_ticks: u64,
+    /// 1-based sector.
+    pub sector: u8,
+    pub sector_name: &'static str,
     pub scroll_y: f32,
-    /// Which of the shop menu's 7 slots is highlighted (0..7, wrapping)
-    /// -- slots 0..6 are Cannon/SideShots/RearShot/Drone/Repair/
-    /// ExtraLife, slot 6 is a "Leave" sentinel with no price --
-    /// `pub` because `render/hud.rs`'s shop screen (Wave 4
-    /// `shop-wiring`) needs to know what to highlight and mirrors this
-    /// exact 7-slot shape. Only `tick_shop` writes it.
-    pub shop_cursor: usize,
+    pub scroll_speed: f32,
+    /// Keeps moving during holds, at 15 px/s.
+    pub bg_scroll_y: f32,
+    pub hitstop: u8,
+    pub score: u32,
+    pub high_score: u32,
+    pub credits: u32,
+    /// Ships remaining, including the one in play.
+    pub lives: u8,
+    pub pace: Pace,
+    /// The hint on screen and its ticks left (§14.2 #10).
+    pub hint: Option<(Hint, u32)>,
+    pub controls_card: bool,
+    /// Some(260) while chips exist and the player core is at y ≤ 380.
+    pub collect_line_y: Option<f32>,
+    pub edge_warnings: Vec<EdgeWarning>,
+    pub menu: Option<MenuView>,
+    pub tally: Option<Tally>,
+    pub seed: u64,
+    /// An attract-mode demo is running.
+    pub attract: bool,
+    /// Master volume 0–10.
+    pub volume: u8,
+    /// EFFECTS: REDUCED (§14.2 #13).
+    pub effects_reduced: bool,
+    pub player: Player,
+    pub loadout: Loadout,
+    pub drones: Vec<Drone>,
+    pub megablast: Megablast,
+    pub chain: Chain,
+    pub enemies: Vec<Enemy>,
+    pub enemy_bullets: Vec<Bullet>,
+    pub beams: Vec<Beam>,
+    pub player_shots: Vec<Shot>,
+    pub pickups: Vec<Pickup>,
+    /// The boss or mid-boss on screen.
+    pub boss: Option<Boss>,
+    /// The live shop listing while in `Shop`.
+    pub shop: Option<ShopView>,
+    /// Telegraph geometry in world space (§14.2 #8).
+    pub telegraph_prims: Vec<TelegraphPrim>,
+    pub telemetry: Telemetry,
+
+    /// Ticks left of the post-RESUME freeze (§14.2 #12).
+    pub resume_freeze: u8,
+
+    prev_input: Input,
+    /// Deaths this run (Power Core heading, §2.3).
+    deaths: u32,
+    /// One bit per `Hint` already shown this run.
+    hints_shown: u8,
+    /// Set by a state change: the next tick keeps `prev_input` = ALL_HELD.
+    mask_input: bool,
+    /// Held ticks per direction, for menu key repeat.
+    repeat: [u16; 4],
+    /// The state (and its ticks) PAUSE interrupted.
+    resume_to: (GameState, u32),
+    base_seed: u64,
+    run_index: u64,
+    run_high_start: u32,
     scheduler: waves::Scheduler,
-    pause_was_held: bool,
-    /// Shop menu's own edge-detection state: the input seen on the
-    /// previous `tick_shop` call, so held keys don't repeat every tick
-    /// and a key already held from the fight that just ended (fire to
-    /// kill the boss, arrows to dodge) can't read as a fresh press on
-    /// the shop's first tick. `None` means "just entered the shop,
-    /// seed only" -- reset there by `tick_shop` on every leave.
-    shop_prev_input: Option<Input>,
-    /// The simulation's one source of randomness (currently: whether a
-    /// killed enemy drops a pickup, see `resolve_collisions`). Seeded
-    /// explicitly rather than reaching for the global thread-local RNG,
-    /// so "same level data + same seed => identical playthrough" (spec)
-    /// actually holds -- see `with_seed`.
-    rng: StdRng,
+    next_id: u32,
+    pub(crate) shop_state: shop::ShopState,
 }
 
 impl Default for Game {
@@ -97,9 +264,7 @@ impl Default for Game {
 }
 
 impl Game {
-    /// Fresh game for real play: seeded from the current time, so two
-    /// separate playthroughs still see independent drop rolls. For a
-    /// reproducible run (tests, bug-report replays), use `with_seed`.
+    /// A game seeded from the clock. Use `with_seed` for reproducible runs.
     pub fn new() -> Self {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -108,453 +273,601 @@ impl Game {
         Self::with_seed(seed)
     }
 
-    /// Same as `new()`, but every random choice in the simulation is
-    /// drawn from an RNG seeded with `seed` -- two `Game`s built this way
-    /// and driven by the same scripted input produce bit-for-bit
-    /// identical state (spec: "same level data + same seed => identical
-    /// playthrough").
+    /// A game on the title screen whose runs are fully determined by
+    /// `seed` and the input sequence.
     pub fn with_seed(seed: u64) -> Self {
+        let script = levels::level(1).expect("level 1 exists");
         Self {
             events: Vec::new(),
-            state: GameState::Menu,
-            player: player::Player::new(),
-            loadout: weapons::Loadout::default(),
-            enemies: Vec::new(),
-            player_shots: Vec::new(),
-            enemy_bullets: Vec::new(),
-            pickups: Vec::new(),
-            shop: shop::Shop::default(),
-            score: 0,
-            level: 1,
+            state: GameState::Title,
+            state_ticks: 0,
+            world_ticks: 0,
+            sector: 1,
+            sector_name: "HALO DRIFT",
             scroll_y: 0.0,
-            shop_cursor: 0,
-            scheduler: waves::Scheduler::new(levels::level(1)),
-            pause_was_held: false,
-            shop_prev_input: None,
-            rng: StdRng::seed_from_u64(seed),
+            scroll_speed: script.scroll_speed,
+            bg_scroll_y: 0.0,
+            hitstop: 0,
+            score: 0,
+            high_score: 0,
+            credits: 0,
+            lives: STARTING_LIVES,
+            pace: Pace::Teach,
+            hint: None,
+            controls_card: false,
+            collect_line_y: None,
+            edge_warnings: Vec::new(),
+            menu: Some(MenuView::new(MenuKind::Title)),
+            tally: None,
+            seed,
+            attract: false,
+            volume: DEFAULT_VOLUME,
+            effects_reduced: false,
+            player: Player::new(),
+            loadout: Loadout::default(),
+            drones: Vec::new(),
+            megablast: Megablast::default(),
+            chain: Chain::default(),
+            enemies: Vec::new(),
+            enemy_bullets: Vec::new(),
+            beams: Vec::new(),
+            player_shots: Vec::new(),
+            pickups: Vec::new(),
+            boss: None,
+            shop: None,
+            telegraph_prims: Vec::new(),
+            telemetry: Telemetry::default(),
+            resume_freeze: 0,
+            prev_input: Input::ALL_HELD,
+            deaths: 0,
+            hints_shown: 0,
+            mask_input: false,
+            repeat: [0; 4],
+            resume_to: (GameState::Title, 0),
+            base_seed: seed,
+            run_index: 0,
+            run_high_start: 0,
+            scheduler: waves::Scheduler::new(script),
+            next_id: 1,
+            shop_state: shop::ShopState::default(),
         }
     }
 
-    /// Advance the simulation by one fixed timestep. Dispatches on
-    /// `state` first -- the explicit state machine the spec asks for.
+    /// True on the tick a button goes down.
+    fn pressed(&self, input: &Input, b: fn(&Input) -> bool) -> bool {
+        b(input) && !b(&self.prev_input)
+    }
+
+    pub(crate) fn next_id(&mut self) -> u32 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    /// Changes state, emitting `StateChanged` and masking held buttons.
+    pub(crate) fn set_state(&mut self, to: GameState) {
+        if self.state == to {
+            return;
+        }
+        let from = self.state;
+        self.state = to;
+        self.state_ticks = 0;
+        self.mask_buttons();
+        self.events.push(GameEvent::StateChanged { from, to });
+    }
+
+    /// Treats every button as held until it is released (§1).
+    pub(crate) fn mask_buttons(&mut self) {
+        self.prev_input = Input::ALL_HELD;
+        self.mask_input = true;
+        self.repeat = [0; 4];
+    }
+
+    /// Keeps derived loadout state (drones, Megablast capacity) in step
+    /// with the owned levels.
+    pub(crate) fn sync_loadout(&mut self) {
+        let n = self.loadout.drones_owned as usize;
+        let (x, y) = (self.player.x, self.player.y);
+        self.drones.resize_with(n, || Drone::new(x, y));
+        self.megablast.capacity = 1 + self.loadout.capacitor_lv;
+        self.megablast.stocks = self.megablast.stocks.min(self.megablast.capacity);
+        self.megablast.full = self.megablast.stocks >= self.megablast.capacity;
+    }
+
+    /// Advance the simulation by one fixed timestep.
     pub fn tick(&mut self, input: &Input, dt: f32) {
+        self.state_ticks = self.state_ticks.saturating_add(1);
+        self.update_repeat(input);
+        let pause = self.pressed(input, |i| i.pause);
         match self.state {
-            GameState::Menu => self.tick_menu(input),
-            GameState::Playing => self.tick_playing(input, dt),
-            GameState::Paused => {}
+            GameState::SectorIntro | GameState::Playing(_) if self.resume_freeze > 0 => {
+                self.resume_freeze -= 1;
+                self.state_ticks -= 1;
+            }
+            GameState::SectorIntro | GameState::Playing(_) if pause => self.pause(),
+            GameState::SectorIntro | GameState::Playing(_) if self.hitstop > 0 => {
+                self.hitstop -= 1;
+                self.state_ticks -= 1;
+            }
+            GameState::SectorIntro | GameState::Playing(_) => {
+                self.tick_playing(input, dt);
+                self.tick_intro_timer();
+            }
+            GameState::Title | GameState::Attract | GameState::Paused | GameState::Victory => {
+                self.tick_menu(input)
+            }
+            GameState::SectorClear => self.tick_sector_clear(input),
             GameState::Shop => self.tick_shop(input),
-            GameState::GameOver | GameState::Victory => {}
+            GameState::GameOver => self.tick_game_over(input),
         }
-        self.debounce_pause(input);
-    }
-
-    /// Edge-detects Pause so a held key doesn't toggle every tick (same
-    /// pattern as arkanoid's `pause_was_held`).
-    fn debounce_pause(&mut self, input: &Input) {
-        if input.pause && !self.pause_was_held {
-            self.state = match self.state {
-                GameState::Playing => GameState::Paused,
-                GameState::Paused => GameState::Playing,
-                other => other,
-            };
+        if std::mem::take(&mut self.mask_input) {
+            return;
         }
-        self.pause_was_held = input.pause;
-    }
-
-    fn tick_menu(&mut self, input: &Input) {
-        if input.fire {
-            self.state = GameState::Playing;
-        }
+        self.prev_input = *input;
     }
 
     fn tick_playing(&mut self, input: &Input, dt: f32) {
-        let scroll_dy = self.scheduler.script.scroll_speed * dt;
+        self.world_ticks += 1;
+        let scroll_dy = self.scroll_speed * dt;
         self.scroll_y += scroll_dy;
+        self.bg_scroll_y += scroll_dy;
 
-        self.player.update(input, dt);
+        if input.fire != self.player.firing {
+            self.player.firing = input.fire;
+            self.events
+                .push(GameEvent::FiringChanged { on: input.fire });
+        }
+        self.player.update(input, dt, &mut self.events);
+        self.tick_respawn();
+        if let Some((_, t)) = &mut self.hint {
+            *t -= 1;
+            if *t == 0 {
+                self.hint = None;
+            }
+        }
+        let fire = input.fire && self.player.alive;
         weapons::update(
             &mut self.loadout,
             &mut self.player_shots,
             self.player.x,
             self.player.y,
-            input.fire,
+            fire,
             dt,
             &mut self.events,
         );
         weapons::advance_shots(&mut self.player_shots, dt);
         self.player_shots
-            .retain(|s| s.y > -32.0 && s.y < PLAYFIELD_HEIGHT + 32.0);
+            .retain(|s| inside(s.x, s.y, SHOT_CULL_MARGIN));
 
+        let target = (self.player.x, self.player.y);
         enemies::update(
             &mut self.enemies,
             &mut self.enemy_bullets,
             scroll_dy,
-            self.player.x,
-            self.player.y,
-            self.level,
+            target.0,
+            target.1,
             dt,
             &mut self.events,
         );
+        self.cull_enemies();
+        let defeated = self.state == GameState::Playing(PlayPhase::BossDefeated);
+        if let Some(boss) = self.boss.as_mut().filter(|_| !defeated) {
+            boss.legacy_update(&mut self.enemy_bullets, target, &mut self.events);
+        }
         enemies::advance_bullets(&mut self.enemy_bullets, dt);
-        self.enemy_bullets.retain(|b| {
-            b.y > -32.0
-                && b.y < PLAYFIELD_HEIGHT + 32.0
-                && b.x > -32.0
-                && b.x < PLAYFIELD_WIDTH + 32.0
-        });
-        enemies::advance_pickups(&mut self.pickups, dt);
-        self.pickups.retain(|p| p.y < PLAYFIELD_HEIGHT + 32.0);
+        self.enemy_bullets
+            .retain(|b| inside(b.x, b.y, BULLET_CULL_MARGIN + b.radius) && b.age < BULLET_LIFETIME);
+        self.advance_pickups(dt);
 
-        self.scheduler.update(
-            self.scroll_y,
-            &mut self.enemies,
-            self.player.x,
-            self.player.y,
-        );
+        for (kind, x, y) in self.scheduler.due(self.scroll_y) {
+            let id = self.next_id();
+            self.enemies
+                .push(enemies::spawn(id, kind, x, y, target.0, target.1));
+            self.events.push(GameEvent::EnemySpawned {
+                id,
+                kind,
+                x,
+                y,
+                edge: Edge::Top,
+            });
+        }
+        if self.boss.is_none()
+            && self.state == GameState::Playing(PlayPhase::Waves)
+            && self.scroll_y >= self.scheduler.script.boss_trigger
+        {
+            let kind = self.scheduler.script.boss;
+            self.boss = Some(Boss::legacy(kind));
+            self.events.push(GameEvent::BossWarning { boss: kind });
+            self.events.push(GameEvent::BossEngaged { boss: kind });
+            self.set_state(GameState::Playing(PlayPhase::Boss));
+        }
 
-        self.resolve_collisions();
+        if !defeated {
+            self.resolve_collisions();
+        }
         self.collect_pickups();
-        self.check_level_cleared();
+        self.check_boss_defeated();
+        self.tick_boss_defeated();
+        self.raise_high_score();
     }
 
-    /// Shop menu (Wave 4 `shop-wiring`): `shop_cursor` cycles over
-    /// `SHOP_SLOTS` slots -- slots `0..SHOP_ITEMS.len()` are the six
-    /// purchasable items (`SHOP_ITEMS`, same order as the spec); the
-    /// last slot is a "Leave" sentinel with no price. `render/hud.rs`
-    /// mirrors this exact slot count when it draws the shop screen, so
-    /// the two files must stay in sync if this ever changes.
-    ///
-    /// Left/right cycle the cursor; fire buys the highlighted item, or
-    /// (on the Leave sentinel) leaves the shop -- starting the next
-    /// level, or ending the game in Victory after the last one; up or
-    /// down sell the highlighted item. Deliberately never reads
-    /// `input.pause`: `debounce_pause` unconditionally re-checks it
-    /// right after this returns every tick, so touching it here would
-    /// double-fire one physical press into two meanings in the same
-    /// tick.
-    fn tick_shop(&mut self, input: &Input) {
-        const SHOP_ITEMS: [shop::Item; 6] = [
-            shop::Item::Cannon,
-            shop::Item::SideShots,
-            shop::Item::RearShot,
-            shop::Item::Drone,
-            shop::Item::Repair,
-            shop::Item::ExtraLife,
-        ];
-        const LEAVE_SLOT: usize = SHOP_ITEMS.len();
-        const SHOP_SLOTS: usize = SHOP_ITEMS.len() + 1;
-
-        // Seed edge-detection on the shop's first tick (see
-        // `shop_prev_input`'s doc comment) instead of acting on it.
-        let Some(prev) = self.shop_prev_input.replace(*input) else {
-            return;
-        };
-
-        if input.left && !prev.left {
-            self.shop_cursor = (self.shop_cursor + SHOP_SLOTS - 1) % SHOP_SLOTS;
+    /// Removes enemies that left the field after entering it, or never
+    /// entered within `ENEMY_ENTRY_LIMIT` ticks (§7.3 rule 4).
+    fn cull_enemies(&mut self) {
+        let mut escaped = Vec::new();
+        self.enemies.retain(|e| {
+            let gone = (e.entered && !inside(e.x, e.y, ENEMY_CULL_MARGIN))
+                || (!e.entered && e.age > ENEMY_ENTRY_LIMIT);
+            if gone {
+                escaped.push((e.id, e.kind));
+            }
+            !gone
+        });
+        for (id, kind) in escaped {
+            self.events.push(GameEvent::EnemyEscaped { id, kind });
         }
-        if input.right && !prev.right {
-            self.shop_cursor = (self.shop_cursor + 1) % SHOP_SLOTS;
-        }
+    }
 
-        if input.fire && !prev.fire {
-            if self.shop_cursor == LEAVE_SLOT {
-                self.shop_prev_input = None;
-                if self.level < TOTAL_LEVELS {
-                    self.level += 1;
-                    self.scheduler = waves::Scheduler::new(levels::level(self.level));
-                    self.state = GameState::Playing;
-                } else {
-                    self.state = GameState::Victory;
-                    self.events.push(GameEvent::Victory);
+    /// Chips fall; during a vacuum every pickup homes on the ship.
+    fn advance_pickups(&mut self, dt: f32) {
+        let vacuum = self.state == GameState::Playing(PlayPhase::BossDefeated);
+        let (px, py) = (self.player.x, self.player.y);
+        let mut expired = Vec::new();
+        for p in &mut self.pickups {
+            p.prev_x = p.x;
+            p.prev_y = p.y;
+            p.age = p.age.saturating_add(1);
+            if vacuum {
+                p.homing = true;
+                let (dx, dy) = (px - p.x, py - p.y);
+                let d = dx.hypot(dy).max(f32::EPSILON);
+                p.vx = VACUUM_SPEED * dx / d;
+                p.vy = VACUUM_SPEED * dy / d;
+                let step = (VACUUM_SPEED * dt).min(d);
+                p.x += dx / d * step;
+                p.y += dy / d * step;
+            } else if p.kind == PickupKind::PowerCore {
+                if !Game::advance_power_core(p, dt) {
+                    expired.push((p.x, p.y));
                 }
             } else {
-                let item = SHOP_ITEMS[self.shop_cursor];
-                let bought = shop::buy(
-                    &mut self.shop,
-                    &mut self.loadout,
-                    &mut self.player.lives,
-                    &mut self.player.hp,
-                    player::MAX_HP,
-                    item,
-                )
-                .is_ok();
-                if bought {
-                    self.events.push(GameEvent::ShopItemBought { item });
-                }
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
             }
-            return;
         }
+        self.pickups
+            .retain(|p| p.y <= PICKUP_LOST_Y && p.ticks_left > 0);
+        for (x, y) in expired {
+            self.events.push(GameEvent::PowerCoreExpired { x, y });
+        }
+    }
 
-        let sell_now = input.up || input.down;
-        let sell_prev = prev.up || prev.down;
-        if sell_now && !sell_prev && self.shop_cursor != LEAVE_SLOT {
-            let item = SHOP_ITEMS[self.shop_cursor];
-            if shop::sell(&mut self.shop, &mut self.loadout, item).is_ok() {
-                self.events.push(GameEvent::ShopItemSold { item });
-            }
-        }
+    /// Clears everything a sector leaves behind and rewinds the scroll
+    /// (§9.1: fixes the v1 level-2 spawn-all bug).
+    pub(crate) fn reset_arena(&mut self) {
+        self.scroll_y = 0.0;
+        self.enemies.clear();
+        self.enemy_bullets.clear();
+        self.beams.clear();
+        self.player_shots.clear();
+        self.pickups.clear();
+        self.edge_warnings.clear();
+        self.boss = None;
+        self.chain = Chain {
+            best: 0,
+            ..Chain::default()
+        };
     }
 
     fn resolve_collisions(&mut self) {
-        // Player shots vs enemies.
-        for shot_idx in (0..self.player_shots.len()).rev() {
-            let shot = self.player_shots[shot_idx];
-            let mut hit_idx = None;
-            for (i, e) in self.enemies.iter().enumerate() {
-                if collide::circle_circle(
-                    shot.x,
-                    shot.y,
-                    weapons::SHOT_RADIUS,
-                    e.x,
-                    e.y,
-                    enemies::RADIUS,
-                ) {
-                    hit_idx = Some(i);
-                    break;
-                }
+        // Player shots vs enemies and the boss.
+        for si in (0..self.player_shots.len()).rev() {
+            let shot = self.player_shots[si];
+            if let Some(i) = self.enemies.iter().position(|e| {
+                collide::circle_circle(shot.x, shot.y, shot.radius, e.x, e.y, e.radius)
+            }) {
+                self.player_shots.remove(si);
+                self.damage_enemy(i, shot.damage);
+                continue;
             }
-            let Some(i) = hit_idx else { continue };
-            self.player_shots.remove(shot_idx);
-            if let Some(death) =
-                enemies::apply_damage(&mut self.enemies, i, shot.damage as i32, &mut self.events)
-            {
-                self.score += enemies::score_value(death.kind);
-                let roll = self.rng.random();
-                if let Some(p) =
-                    enemies::maybe_drop(death.kind, death.x, death.y, death.credit_value, roll)
+            if let Some(boss) = &mut self.boss {
+                if collide::circle_circle(shot.x, shot.y, shot.radius, boss.x, boss.y, boss.radius)
                 {
-                    self.pickups.push(p);
+                    self.player_shots.remove(si);
+                    boss.phase_hp -= shot.damage;
+                    boss.hit_flash = 4;
+                    if self.world_ticks.is_multiple_of(6) {
+                        self.events.push(GameEvent::BossDamaged {
+                            boss: boss.kind,
+                            part: None,
+                            x: boss.x,
+                            y: boss.y,
+                        });
+                    }
                 }
             }
         }
 
-        // Enemy bullets vs player (drones absorb one bullet each first).
-        for bi in (0..self.enemy_bullets.len()).rev() {
-            let b = self.enemy_bullets[bi];
-            if collide::circle_circle(
-                b.x,
-                b.y,
-                enemies::BULLET_RADIUS,
-                self.player.x,
-                self.player.y,
-                player::PLAYER_RADIUS,
-            ) {
-                self.enemy_bullets.remove(bi);
-                if self.loadout.drones > 0 {
-                    self.loadout.drones -= 1;
-                } else {
-                    Self::apply_player_hit(
-                        &mut self.player,
-                        &mut self.loadout,
-                        &mut self.state,
-                        b.damage as f32,
-                        &mut self.events,
-                    );
-                }
-            }
-        }
-
-        // Enemy contact vs player.
-        let mut contact = false;
-        for e in self.enemies.iter() {
-            if collide::circle_circle(
-                e.x,
-                e.y,
-                enemies::RADIUS,
-                self.player.x,
-                self.player.y,
-                player::PLAYER_RADIUS,
-            ) {
-                contact = true;
-                break;
-            }
-        }
-        if contact {
-            Self::apply_player_hit(
-                &mut self.player,
-                &mut self.loadout,
-                &mut self.state,
-                CONTACT_DAMAGE,
-                &mut self.events,
-            );
-        }
+        self.resolve_bullet_hits();
+        self.resolve_contact();
     }
 
-    /// Damages the player and reacts to a life being spent (spec:
-    /// downgrade one weapon tier, Game Over at 0 lives). A free function
-    /// taking split borrows so callers don't need `&mut self` twice.
-    fn apply_player_hit(
-        player: &mut player::Player,
-        loadout: &mut weapons::Loadout,
-        state: &mut GameState,
-        dmg: f32,
-        events: &mut Vec<GameEvent>,
-    ) {
-        let life_lost = player.hit(dmg, events);
-        if life_lost {
-            weapons::downgrade(loadout);
-            if player.lives == 0 {
-                *state = GameState::GameOver;
-                events.push(GameEvent::GameOver);
-            }
+    fn damage_enemy(&mut self, i: usize, dmg: f32) {
+        let e = &mut self.enemies[i];
+        e.hp -= dmg;
+        e.hit_flash = 4;
+        if e.hp > 0.0 {
+            let (id, kind, x, y) = (e.id, e.kind, e.x, e.y);
+            self.events.push(GameEvent::EnemyDamaged { id, kind, x, y });
+            return;
+        }
+        let e = self.enemies.remove(i);
+        let st = enemies::stats(e.kind);
+        self.score += st.score;
+        self.events.push(GameEvent::EnemyDied {
+            id: e.id,
+            kind: e.kind,
+            x: e.x,
+            y: e.y,
+            credit_value: st.credits,
+            score: st.score,
+            cause: KillCause::Shot,
+            facing: e.facing,
+        });
+        self.drop_chips(e.x, e.y, st.credits);
+    }
+
+    /// Drops `value` credits as Chip5s and Chip1s.
+    fn drop_chips(&mut self, x: f32, y: f32, value: u32) {
+        let chips = (0..value / 5)
+            .map(|_| (PickupKind::Chip5, 5))
+            .chain((0..value % 5).map(|_| (PickupKind::Chip1, 1)))
+            .collect::<Vec<_>>();
+        let n = chips.len();
+        for (i, (kind, v)) in chips.into_iter().enumerate() {
+            let id = self.next_id();
+            let dx = (i as f32 - (n as f32 - 1.0) / 2.0) * 6.0;
+            self.pickups
+                .push(Pickup::new(id, kind, x + dx, y, 0.0, 100.0, v));
         }
     }
 
     fn collect_pickups(&mut self) {
-        let mut collected = 0u32;
-        let mut i = 0;
-        while i < self.pickups.len() {
-            let p = self.pickups[i];
-            if collide::circle_circle(
-                p.x,
-                p.y,
-                enemies::PICKUP_RADIUS,
-                self.player.x,
-                self.player.y,
-                player::PLAYER_RADIUS,
-            ) {
-                collected += p.value;
-                self.pickups.remove(i);
-            } else {
-                i += 1;
+        if !self.player.alive {
+            return;
+        }
+        let (px, py) = (self.player.x, self.player.y);
+        let mut collected = 0;
+        let mut cores = Vec::new();
+        self.pickups.retain(|p| {
+            let reach = match p.kind {
+                PickupKind::PowerCore => damage::CORE_PICKUP_RADIUS,
+                _ => player::PICKUP_RADIUS + p.kind.radius(),
+            };
+            let hit = (p.x - px).hypot(p.y - py) <= reach;
+            match (hit, p.kind) {
+                (true, PickupKind::PowerCore) => cores.push(*p),
+                (true, _) => collected += p.value,
+                _ => {}
             }
+            !hit
+        });
+        for core in cores {
+            self.recover_power_core(&core);
         }
         if collected > 0 {
-            self.shop.cash += collected;
-            self.events
-                .push(GameEvent::CreditCollected { value: collected });
+            self.credits += collected;
+            self.events.push(GameEvent::CreditCollected {
+                value: collected,
+                x: px,
+                y: py,
+            });
         }
     }
 
-    fn check_level_cleared(&mut self) {
-        let boss_was_spawned = self
-            .scheduler
-            .script
-            .waves
-            .iter()
-            .any(|(_, w)| w.enemy == levels::EnemyKind::Boss);
-        let boss_alive = self
-            .enemies
-            .iter()
-            .any(|e| e.kind == levels::EnemyKind::Boss);
-        if boss_was_spawned && !boss_alive && self.scheduler.is_done() {
-            self.state = GameState::Shop;
-            self.events.push(GameEvent::LevelCleared);
+    fn check_boss_defeated(&mut self) {
+        if self.state == GameState::Playing(PlayPhase::BossDefeated) {
+            return;
         }
+        let Some(boss) = &mut self.boss else { return };
+        if boss.phase_hp > 0.0 {
+            return;
+        }
+        boss.phase_hp = 0.0;
+        boss.invulnerable = true;
+        let (kind, x, y) = (boss.kind, boss.x, boss.y);
+        self.score += 5000;
+        self.events.push(GameEvent::BossDefeated {
+            boss: kind,
+            x,
+            y,
+            time_s: 0.0,
+        });
+        self.enemy_bullets.clear();
+        self.drop_chips(x, y, boss_bounty(kind));
+        self.set_state(GameState::Playing(PlayPhase::BossDefeated));
+    }
+
+    /// The explosion chain plus 1 s, and until every pickup is collected
+    /// (§6.2 vacuum), then the sector is cleared.
+    fn tick_boss_defeated(&mut self) {
+        if self.state != GameState::Playing(PlayPhase::BossDefeated) {
+            return;
+        }
+        let Some(boss) = &mut self.boss else { return };
+        let chain = defeat_chain_ticks(boss.kind);
+        boss.defeat_progress = (self.state_ticks as f32 / chain as f32).min(1.0);
+        if self.state_ticks >= chain + DEFEAT_LINGER_TICKS && self.pickups.is_empty() {
+            self.clear_sector();
+        }
+    }
+}
+
+/// Inside the playfield grown by `margin` on every side.
+fn inside(x: f32, y: f32, margin: f32) -> bool {
+    (-margin..=PLAYFIELD_WIDTH + margin).contains(&x)
+        && (-margin..=PLAYFIELD_HEIGHT + margin).contains(&y)
+}
+
+/// Credits a boss drops when defeated (§6.1).
+fn boss_bounty(kind: levels::BossKind) -> u32 {
+    use levels::BossKind::*;
+    match kind {
+        Sentinel => 150,
+        SentinelMk2 => 200,
+        Warden => 300,
+        Crucible => 450,
+        Megalith => 600,
+    }
+}
+
+/// Length of a boss's explosion chain in ticks (§10).
+fn defeat_chain_ticks(kind: levels::BossKind) -> u32 {
+    use levels::BossKind::*;
+    match kind {
+        Sentinel | SentinelMk2 => 0,
+        Warden => 300,
+        Crucible => 360,
+        Megalith => 480,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::levels::EnemyKind;
 
-    /// The subset of `Game` state this replay test promises is
-    /// bit-for-bit identical across two runs of the same scripted input
-    /// from the same seed. `pickups`/`shop.cash` are included now that
-    /// mb-epic.23 threads a seeded RNG through `Game` -- the drop roll
-    /// (the simulation's only random choice) is deterministic given the
-    /// same seed, so there is no longer any excluded state.
-    #[derive(Debug, PartialEq)]
-    struct Snapshot {
-        state: GameState,
-        player_x: f32,
-        player_y: f32,
-        player_hp: f32,
-        player_lives: u32,
-        score: u32,
-        cash: u32,
-        level: usize,
-        scroll_y: f32,
-        enemy_positions: Vec<(EnemyKind, f32, f32)>,
-        pickups: Vec<(f32, f32, u32)>,
-    }
-
-    fn snapshot(game: &Game) -> Snapshot {
-        Snapshot {
-            state: game.state,
-            player_x: game.player.x,
-            player_y: game.player.y,
-            player_hp: game.player.hp,
-            player_lives: game.player.lives,
-            score: game.score,
-            cash: game.shop.cash,
-            level: game.level,
-            scroll_y: game.scroll_y,
-            enemy_positions: game.enemies.iter().map(|e| (e.kind, e.x, e.y)).collect(),
-            pickups: game.pickups.iter().map(|p| (p.x, p.y, p.value)).collect(),
-        }
-    }
-
-    /// Purely a function of the tick index -- no wall-clock time, no
-    /// randomness -- so replaying it from `Game::with_seed(seed)` (same
-    /// seed both times) reproduces the exact same sequence of `Input`s
-    /// every time. Fire is held the whole run (the cannon keeps firing);
-    /// the ship bobs up/down on a fixed cadence but never strafes off
-    /// the vertical line level 1's first (centered) Popcorn wave spawns
-    /// on, so the volley keeps intersecting it as it falls and drifts
-    /// back through center.
     fn scripted_input(tick: usize) -> Input {
         Input {
             up: tick % 40 < 20,
             down: tick % 40 >= 20,
-            left: false,
-            right: false,
             fire: true,
-            pause: false,
+            confirm: tick == 1,
+            ..Default::default()
         }
     }
 
     fn run_script(ticks: usize, seed: u64) -> Game {
         let mut game = Game::with_seed(seed);
-        let dt = 1.0 / 120.0;
         for tick in 0..ticks {
-            game.tick(&scripted_input(tick), dt);
+            game.tick(&scripted_input(tick), crate::FIXED_DT);
         }
         game
     }
 
-    #[test]
-    fn deterministic_replay_same_input_script_produces_identical_state_twice() {
-        // Long enough to leave the menu, scroll past level 1's first
-        // wave's trigger (a centered Popcorn line at scroll_y 300), and
-        // have the continuously-firing cannon kill some of it.
-        let ticks = 3000;
-        let seed = 0xC0FFEE;
-
-        let a = run_script(ticks, seed);
-        let b = run_script(ticks, seed);
-
-        // Sanity: the script actually drove the game somewhere -- not two
-        // blank starts trivially equal to each other.
-        assert_eq!(a.state, GameState::Playing);
-        assert!(a.scroll_y > 0.0);
-        assert!(
-            a.score > 0,
-            "expected the scripted volley to kill at least one enemy by tick {ticks}"
-        );
-
-        assert_eq!(snapshot(&a), snapshot(&b));
+    fn fingerprint(g: &Game) -> String {
+        format!(
+            "{:?} {} {} {} {} {:?} {:?}",
+            g.state,
+            g.score,
+            g.credits,
+            g.scroll_y,
+            g.player.hull,
+            g.enemies
+                .iter()
+                .map(|e| (e.kind, e.x, e.y))
+                .collect::<Vec<_>>(),
+            g.pickups.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(),
+        )
     }
 
     #[test]
-    fn deterministic_replay_with_a_different_seed_can_diverge_in_drops() {
-        // Companion to the test above: a different seed is *allowed* to
-        // change which Popcorn kills drop a pickup (score/positions/etc.
-        // still match -- only the RNG-fed fields can differ), otherwise
-        // `with_seed` wouldn't actually be threading the seed anywhere.
-        let ticks = 3000;
-        let a = run_script(ticks, 1);
-        let b = run_script(ticks, 2);
+    fn deterministic_replay_same_input_script_produces_identical_state_twice() {
+        let a = run_script(3000, 0xC0FFEE);
+        let b = run_script(3000, 0xC0FFEE);
+        assert!(a.state.is_playing());
+        assert!(a.score > 0);
+        assert_eq!(fingerprint(&a), fingerprint(&b));
+    }
 
-        assert_eq!(a.score, b.score, "score never depends on the drop roll");
-        assert_ne!(
-            (a.shop.cash, a.pickups.len()),
-            (b.shop.cash, b.pickups.len()),
-            "expected two different seeds to disagree on at least one drop \
-             over {ticks} ticks -- if this ever flakes, the seed likely \
-             isn't reaching the drop roll at all"
-        );
+    /// Ticks idle in a fresh Playing state of `game`.
+    fn idle(game: &mut Game, ticks: u32) {
+        for _ in 0..ticks {
+            game.tick(&Input::default(), crate::FIXED_DT);
+        }
+    }
+
+    #[test]
+    fn level_2_spawns_nothing_on_its_first_tick() {
+        let mut g = Game::with_seed(1);
+        g.scroll_y = 5000.0;
+        g.enemies.push(enemies::spawn(
+            1,
+            levels::EnemyKind::Mote,
+            300.0,
+            300.0,
+            0.0,
+            0.0,
+        ));
+        g.state = GameState::Shop;
+        g.start_sector(2);
+        assert_eq!((g.sector, g.scroll_y), (2, 0.0));
+        assert!(g.enemies.is_empty());
+        idle(&mut g, 1);
+        assert!(g.enemies.is_empty(), "level 2 must not spawn on tick 1");
+    }
+
+    #[test]
+    fn nothing_outlives_the_margins_after_60_s_with_side_shots() {
+        let mut g = Game::with_seed(1);
+        g.state = GameState::Playing(PlayPhase::Waves);
+        g.loadout.wing_lv = 1;
+        g.loadout.tail_lv = 1;
+        g.player.invuln = u16::MAX;
+        let fire = Input {
+            fire: true,
+            ..Input::default()
+        };
+        for _ in 0..60 * 120 {
+            g.tick(&fire, crate::FIXED_DT);
+        }
+        assert!(g
+            .player_shots
+            .iter()
+            .all(|s| inside(s.x, s.y, SHOT_CULL_MARGIN + 16.0)));
+        assert!(g
+            .enemies
+            .iter()
+            .all(|e| inside(e.x, e.y, ENEMY_CULL_MARGIN + 8.0)));
+        assert!(g.player_shots.len() < 256);
+    }
+
+    #[test]
+    fn a_boss_drop_is_collected_before_the_shop() {
+        let mut g = Game::with_seed(1);
+        g.state = GameState::Playing(PlayPhase::Boss);
+        g.boss = Some(Boss::legacy(levels::BossKind::Warden));
+        g.player.invuln = u16::MAX;
+        g.boss.as_mut().unwrap().phase_hp = 0.0;
+        let before = g.credits;
+        let mut ticks = 0;
+        while g.state != GameState::Shop {
+            idle(&mut g, 1);
+            ticks += 1;
+            assert!(ticks < 2000, "BossDefeated never ended");
+        }
+        assert_eq!(g.credits - before, 300, "the Warden bounty is vacuumed");
+        assert!(g.pickups.is_empty());
+        assert!(ticks >= 300 + 120);
+    }
+
+    #[test]
+    fn the_final_death_does_not_respawn() {
+        let mut g = Game::with_seed(1);
+        g.state = GameState::Playing(PlayPhase::Waves);
+        g.lives = 1;
+        g.player.hull = 1;
+        g.hit_player();
+        assert_eq!(g.state, GameState::GameOver);
+        assert!(!g
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::PlayerRespawned { .. })));
+    }
+
+    #[test]
+    fn input_bits_round_trip() {
+        for bits in [0u16, 1, 0x155, 0x3FF] {
+            assert_eq!(Input::from_bits(bits).to_bits(), bits);
+        }
+        assert_eq!(Input::ALL_HELD.to_bits(), 0x3FF);
     }
 }

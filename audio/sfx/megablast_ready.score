@@ -1,0 +1,12 @@
+score 1
+title megablast ready (SFX)
+tempo 0 60
+length 0.7
+tail 0.5
+seed 1
+include sfx.inc
+master gain=3.5
+note 0 0.1 fx_bell D6 100
+note 0.1 0.1 fx_bell E6 100
+note 0.2 0.5 fx_bell A6 110
+note 0.2 0.5 synth_glass A6 90

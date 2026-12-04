@@ -1,0 +1,15 @@
+score 1
+title player died (SFX)
+tempo 0 60
+length 1.6
+tail 0.6
+seed 1
+include sfx.inc
+master gain=-1.2
+note 0 1.2 fx_boom A0 96
+note 0 1.2 fx_noise C6 126
+note 0 1.4 fx_sweep A4 100
+ramp fx_sweep.pitch 0 1.4 0 -3600
+ramp fx_sweep.cutoff 0 1.4 1 -2
+note 0.25 0.8 fx_noise G5 100
+note 0.5 0.8 fx_boom D1 84

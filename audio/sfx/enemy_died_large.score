@@ -1,0 +1,14 @@
+score 1
+title enemy died large (SFX)
+tempo 0 60
+length 1.0
+tail 0.4
+seed 1
+include sfx.inc
+master gain=0
+note 0 0.8 fx_boom E1 124
+note 0 0.6 fx_noise C5 120
+note 0 0.4 kit_kick A1 124
+note 0.15 0.6 fx_noise G5 104
+note 0.3 0.5 fx_boom B1 100
+note 0.15 0.1 fx_zap C4 96

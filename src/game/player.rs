@@ -1,23 +1,63 @@
-//! Ship movement, hitbox, HP, invulnerability. No wgpu/winit types.
-//!
-//! Owner: Wave 1 `player` task. Shape (fields/methods) is fixed --
-//! `game/mod.rs`'s collision handling already calls `hit()` and reads
-//! `x`/`y`/`lives` -- implement the bodies below.
+//! The player ship (§2): movement, focus, the 3 px core, hull,
+//! invulnerability and the fly-in.
 
+use crate::events::GameEvent;
+
+/// Half the ship's visual size; the hitbox is `CORE_RADIUS`.
 pub const PLAYER_RADIUS: f32 = 12.0;
-pub const MAX_HP: f32 = 100.0;
-pub const SPEED: f32 = 260.0; // px/s, diagonals normalized (spec)
-const INVULN_ON_HIT: f32 = 1.5;
-const INVULN_ON_RESPAWN: f32 = 2.0;
-const STARTING_LIVES: u32 = 3;
+pub const SPEED: f32 = 300.0;
+pub const FOCUS_SPEED: f32 = 140.0;
+pub const CORE_RADIUS: f32 = 3.0;
+/// Chips are collected within this distance of the core (§2.1).
+pub const PICKUP_RADIUS: f32 = 22.0;
+pub const MAX_HULL: u8 = 3;
+/// Bounds of the player core (§2.1); the top 96 px is the spawn lane.
+pub const MIN_X: f32 = 16.0;
+pub const MAX_X: f32 = 584.0;
+pub const MIN_Y: f32 = 96.0;
+pub const MAX_Y: f32 = 776.0;
+pub const SPAWN_X: f32 = 300.0;
+pub const SPAWN_Y: f32 = 700.0;
+/// The fly-in starts here, below the field.
+pub const FLY_IN_Y: f32 = 820.0;
+pub const FLY_IN_TICKS: u16 = 90;
+pub const INVULN_ON_HIT: u16 = 120;
+/// Counted from the start of the respawn fly-in.
+pub const INVULN_ON_RESPAWN: u16 = 360;
+/// Death → fly-in delay.
+pub const RESPAWN_DELAY: u16 = 120;
 
-#[derive(Debug, Clone, Copy)]
+/// Why the player is invulnerable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InvulnCause {
+    Hit,
+    Respawn,
+    Megablast,
+    Intro,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Player {
     pub x: f32,
     pub y: f32,
-    pub hp: f32,
-    pub invuln_timer: f32,
-    pub lives: u32,
+    pub prev_x: f32,
+    pub prev_y: f32,
+    pub alive: bool,
+    pub focus: bool,
+    pub firing: bool,
+    pub fly_in: bool,
+    pub hull: u8,
+    pub max_hull: u8,
+    /// Invulnerability ticks left.
+    pub invuln: u16,
+    pub invuln_cause: Option<InvulnCause>,
+    /// Ticks until the respawn fly-in starts (0 when alive).
+    pub respawn_ticks: u16,
+    pub core_radius: f32,
+    /// −10..10, steps toward the held horizontal direction (§14.2 #11).
+    pub bank_ticks: i8,
+    /// Ticks into the fly-in.
+    fly_ticks: u16,
 }
 
 impl Default for Player {
@@ -29,83 +69,106 @@ impl Default for Player {
 impl Player {
     pub fn new() -> Self {
         Self {
-            x: super::PLAYFIELD_WIDTH / 2.0,
-            y: super::PLAYFIELD_HEIGHT - 100.0,
-            hp: MAX_HP,
-            invuln_timer: 0.0,
-            lives: STARTING_LIVES,
+            x: SPAWN_X,
+            y: SPAWN_Y,
+            prev_x: SPAWN_X,
+            prev_y: SPAWN_Y,
+            alive: true,
+            focus: false,
+            firing: false,
+            fly_in: false,
+            hull: MAX_HULL,
+            max_hull: MAX_HULL,
+            invuln: 0,
+            invuln_cause: None,
+            respawn_ticks: 0,
+            core_radius: CORE_RADIUS,
+            bank_ticks: 0,
+            fly_ticks: 0,
         }
     }
 
-    /// 8-directional movement at `SPEED` px/s (diagonals normalized so
-    /// they're not faster than cardinal moves), clamped to the playfield,
-    /// plus invulnerability-timer countdown (already correct below).
-    pub fn update(&mut self, input: &super::Input, dt: f32) {
-        let mut dx: f32 = 0.0;
-        let mut dy: f32 = 0.0;
-        if input.left {
-            dx -= 1.0;
-        }
-        if input.right {
-            dx += 1.0;
-        }
-        if input.up {
-            dy -= 1.0;
-        }
-        if input.down {
-            dy += 1.0;
-        }
-        if dx != 0.0 || dy != 0.0 {
-            let len = (dx * dx + dy * dy).sqrt();
-            self.x += dx / len * SPEED * dt;
-            self.y += dy / len * SPEED * dt;
-        }
-        self.x = self
-            .x
-            .clamp(PLAYER_RADIUS, super::PLAYFIELD_WIDTH - PLAYER_RADIUS);
-        self.y = self
-            .y
-            .clamp(PLAYER_RADIUS, super::PLAYFIELD_HEIGHT - PLAYER_RADIUS);
-
-        if self.invuln_timer > 0.0 {
-            self.invuln_timer = (self.invuln_timer - dt).max(0.0);
-        }
+    /// Restores one hull segment (shop Repair).
+    pub fn repair(&mut self) {
+        self.hull = (self.hull + 1).min(self.max_hull);
     }
 
-    /// Applies `dmg` unless currently invulnerable (gate below is already
-    /// correct). Returns `true` if this call spent a life (HP hit 0) --
-    /// on a life loss, resets HP/position to spawn and starts the 2s
-    /// respawn invulnerability itself (lives/position are this struct's
-    /// own fields per the module boundary); the caller (`game/mod.rs`)
-    /// reacts by downgrading the weapon tier and checking Game Over.
-    pub fn hit(&mut self, dmg: f32, events: &mut Vec<crate::events::GameEvent>) -> bool {
-        if self.invuln_timer > 0.0 {
+    /// Starts the fly-in from below the field with `invuln` ticks of
+    /// `cause` invulnerability (§2.2: one rule for intro and respawn).
+    pub fn start_fly_in(&mut self, invuln: u16, cause: InvulnCause) {
+        self.alive = true;
+        self.fly_in = true;
+        self.fly_ticks = 0;
+        self.x = SPAWN_X;
+        self.y = FLY_IN_Y;
+        self.prev_x = self.x;
+        self.prev_y = self.y;
+        self.invuln = invuln;
+        self.invuln_cause = Some(cause);
+    }
+
+    /// Movement, focus, fly-in and invulnerability for one tick.
+    pub fn update(&mut self, input: &super::Input, dt: f32, events: &mut Vec<GameEvent>) {
+        self.prev_x = self.x;
+        self.prev_y = self.y;
+        self.invuln = self.invuln.saturating_sub(1);
+        if self.invuln == 0 {
+            self.invuln_cause = None;
+        }
+        if !self.alive {
+            return;
+        }
+        if input.focus != self.focus {
+            self.focus = input.focus;
+            events.push(GameEvent::FocusChanged { on: input.focus });
+        }
+        let dx = input.right as i32 - input.left as i32;
+        if self.fly_in {
+            self.fly_ticks += 1;
+            let t = self.fly_ticks as f32 / FLY_IN_TICKS as f32;
+            let ease = 1.0 - (1.0 - t).powi(2);
+            self.y = FLY_IN_Y + (SPAWN_Y - FLY_IN_Y) * ease;
+            self.fly_in = self.fly_ticks < FLY_IN_TICKS;
+            self.bank_ticks -= self.bank_ticks.signum();
+            return;
+        }
+        let dy = input.down as i32 - input.up as i32;
+        if dx != 0 || dy != 0 {
+            let speed = if self.focus { FOCUS_SPEED } else { SPEED };
+            let len = ((dx * dx + dy * dy) as f32).sqrt();
+            self.x += dx as f32 / len * speed * dt;
+            self.y += dy as f32 / len * speed * dt;
+        }
+        self.bank_ticks += (dx as i8 * 10 - self.bank_ticks).signum();
+        self.x = self.x.clamp(MIN_X, MAX_X);
+        self.y = self.y.clamp(MIN_Y, MAX_Y);
+    }
+
+    /// Can be hit: alive and not invulnerable.
+    pub fn vulnerable(&self) -> bool {
+        self.alive && self.invuln == 0
+    }
+
+    /// Removes one hull segment unless invulnerable. Returns true when
+    /// that was the last one; the caller handles the death.
+    pub fn hit(&mut self, events: &mut Vec<GameEvent>) -> bool {
+        if !self.vulnerable() {
             return false;
         }
-        self.invuln_timer = INVULN_ON_HIT;
-        self.hp -= dmg;
-        events.push(crate::events::GameEvent::PlayerHit {
+        self.hull = self.hull.saturating_sub(1);
+        events.push(GameEvent::PlayerHit {
             x: self.x,
             y: self.y,
+            hull_left: self.hull,
         });
-        if self.hp <= 0.0 {
-            self.lives = self.lives.saturating_sub(1);
-            let (death_x, death_y) = (self.x, self.y);
-            let spawn = Self::new();
-            self.x = spawn.x;
-            self.y = spawn.y;
-            self.hp = spawn.hp;
-            self.invuln_timer = INVULN_ON_RESPAWN;
-            events.push(crate::events::GameEvent::PlayerDied {
-                x: death_x,
-                y: death_y,
-            });
-            events.push(crate::events::GameEvent::PlayerRespawned {
-                x: self.x,
-                y: self.y,
-            });
+        if self.hull == 0 {
+            self.alive = false;
+            self.focus = false;
+            self.respawn_ticks = RESPAWN_DELAY;
             return true;
         }
+        self.invuln = INVULN_ON_HIT;
+        self.invuln_cause = Some(InvulnCause::Hit);
         false
     }
 }
@@ -113,91 +176,68 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::events::GameEvent;
     use crate::game::Input;
 
     #[test]
-    fn diagonal_movement_does_not_exceed_speed() {
+    fn diagonal_movement_does_not_exceed_speed_and_focus_is_slower() {
         let mut p = Player::new();
         let start = (p.x, p.y);
-        let input = Input {
+        let mut input = Input {
             up: true,
             right: true,
             ..Default::default()
         };
-        p.update(&input, 1.0);
-        let dist = ((p.x - start.0).powi(2) + (p.y - start.1).powi(2)).sqrt();
-        assert!(
-            dist <= SPEED + 1e-4,
-            "diagonal move covered {dist}px, expected <= {SPEED}px"
-        );
+        p.update(&input, 0.1, &mut Vec::new());
+        let dist = (p.x - start.0).hypot(p.y - start.1);
+        assert!((dist - SPEED * 0.1).abs() < 1e-3);
+        input.focus = true;
+        let start = (p.x, p.y);
+        p.update(&input, 0.1, &mut Vec::new());
+        let dist = (p.x - start.0).hypot(p.y - start.1);
+        assert!((dist - FOCUS_SPEED * 0.1).abs() < 1e-3);
     }
 
     #[test]
-    fn position_clamps_at_playfield_edges() {
+    fn the_core_is_clamped_below_the_spawn_lane() {
         let mut p = Player::new();
-        p.x = 0.0;
-        p.y = 0.0;
-        let input = Input {
+        let up = Input {
+            up: true,
             left: true,
-            up: true,
             ..Default::default()
         };
-        p.update(&input, 10.0);
-        assert_eq!(p.x, PLAYER_RADIUS);
-        assert_eq!(p.y, PLAYER_RADIUS);
-
-        p.x = super::super::PLAYFIELD_WIDTH;
-        p.y = super::super::PLAYFIELD_HEIGHT;
-        let input = Input {
-            right: true,
-            down: true,
-            ..Default::default()
-        };
-        p.update(&input, 10.0);
-        assert_eq!(p.x, super::super::PLAYFIELD_WIDTH - PLAYER_RADIUS);
-        assert_eq!(p.y, super::super::PLAYFIELD_HEIGHT - PLAYER_RADIUS);
+        for _ in 0..600 {
+            p.update(&up, crate::FIXED_DT, &mut Vec::new());
+        }
+        assert_eq!((p.x, p.y), (MIN_X, MIN_Y));
     }
 
     #[test]
-    fn hit_is_noop_while_invulnerable() {
+    fn three_hits_kill_and_invulnerability_blocks_hits() {
         let mut p = Player::new();
-        p.invuln_timer = 1.0;
-        let hp_before = p.hp;
         let mut events = Vec::new();
-        let died = p.hit(50.0, &mut events);
-        assert!(!died);
-        assert_eq!(p.hp, hp_before);
-        assert!(events.is_empty());
+        assert!(!p.hit(&mut events));
+        assert!(!p.hit(&mut events), "invulnerable after a hit");
+        assert_eq!(p.hull, 2);
+        p.invuln = 0;
+        assert!(!p.hit(&mut events));
+        p.invuln = 0;
+        assert!(p.hit(&mut events));
+        assert!(!p.alive);
     }
 
     #[test]
-    fn hit_to_zero_hp_costs_one_life_and_respawns() {
+    fn fly_in_ignores_movement_and_ends_at_the_spawn() {
         let mut p = Player::new();
-        p.lives = 3;
-        p.hp = 10.0;
-        p.x = 5.0;
-        p.y = 5.0;
-        let mut events = Vec::new();
-        let died = p.hit(50.0, &mut events);
-        let spawn = Player::new();
-
-        assert!(died);
-        assert_eq!(p.lives, 2);
-        assert_eq!(p.hp, spawn.hp);
-        assert_eq!(p.x, spawn.x);
-        assert_eq!(p.y, spawn.y);
-        assert_eq!(p.invuln_timer, INVULN_ON_RESPAWN);
-        assert_eq!(
-            events,
-            vec![
-                GameEvent::PlayerHit { x: 5.0, y: 5.0 },
-                GameEvent::PlayerDied { x: 5.0, y: 5.0 },
-                GameEvent::PlayerRespawned {
-                    x: spawn.x,
-                    y: spawn.y,
-                },
-            ]
-        );
+        p.start_fly_in(INVULN_ON_RESPAWN, InvulnCause::Respawn);
+        let left = Input {
+            left: true,
+            ..Default::default()
+        };
+        for _ in 0..FLY_IN_TICKS {
+            p.update(&left, crate::FIXED_DT, &mut Vec::new());
+        }
+        assert!(!p.fly_in);
+        assert_eq!((p.x, p.y), (SPAWN_X, SPAWN_Y));
+        assert!(p.invuln > 0);
     }
 }

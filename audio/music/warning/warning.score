@@ -1,0 +1,67 @@
+score 1
+title Warning (boss approach)
+# D Phrygian dominant, 120 bpm: 7 beats (3.5 s) and a 1 s tail, a one-shot
+# under faded music. A two-tone alarm, the boss twist in staccato brass,
+# a dominant-flat-nine hit that does not resolve.
+tempo 0 120
+length 7
+tail 1
+seed 71
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=-0.9
+
+# The impact and the alarm.
+note 0 0.4 kit_kick A1 124
+note 0 1.5 timpani D2 120
+note 0 2 brass_low_stac D1 116
+note 0 2 brass_trombones_stac D2 116
+note 0 0.4 electronic_pulse D1 120
+note 0    0.5 synth_lead D5 104
+note 0.5  0.5 synth_lead Eb5 104
+note 1    0.5 synth_lead D5 104
+note 1.5  0.5 synth_lead Eb5 104
+note 2    0.5 synth_lead D5 108
+note 2.5  0.5 synth_lead Eb5 108
+note 3    0.5 synth_lead D5 112
+note 3.5  0.5 synth_lead Eb5 112
+# The twist, twice, climbing: D-Eb-A / G#-A-Eb5.
+note 1    0.25 brass_trumpets_stac D4 108
+note 1.25 0.25 brass_trumpets_stac Eb4 104
+note 1.5  0.5  brass_trumpets_stac A4 116
+note 2    0.25 brass_trumpets_stac G#4 106
+note 2.25 0.25 brass_trumpets_stac A4 110
+note 2.5  0.5  brass_trumpets_stac Eb5 118
+note 1    0.25 brass_horns_stac D3 104
+note 1.25 0.25 brass_horns_stac Eb3 100
+note 1.5  0.5  brass_horns_stac A3 112
+note 2    0.25 brass_horns_stac G#3 102
+note 2.25 0.25 brass_horns_stac A3 106
+note 2.5  0.5  brass_horns_stac Eb4 114
+note 0 4 strings_low_trem D3 90
+note 0 4 strings_mid_trem A3 86
+note 0 4 strings_high_trem Eb4 84
+ramp strings_low_trem.gain 0 4 -10 0
+ramp strings_mid_trem.gain 0 4 -10 0
+ramp strings_high_trem.gain 0 4 -10 0
+note 2 2 timpani_roll D2 100
+ramp timpani_roll.gain 2 4 -10 0
+note 3.5 0.2 kit_snare G3 110
+note 3.5 0.2 kit_snare_wires 60 106
+note 3.75 0.2 kit_snare G3 118
+note 3.75 0.2 kit_snare_wires 60 112
+# The hit: D7(b9) - D F# A C Eb, held and left open.
+note 4 0.4 kit_kick A1 126
+note 4 2 timpani D2 124
+note 4 3 brass_low D2 112
+note 4 3 brass_trombones F#3 110
+note 4 3 brass_trombones C4 106
+note 4 3 brass_horns A3 112
+note 4 3 brass_horns Eb4 110
+note 4 3 brass_trumpets Eb5 112
+note 4 3 strings_low D3 100
+note 4 3 strings_mid A3 96
+note 4 3 strings_high Eb5 96
+note 4 3 synth_bass D1 120
+ramp master.gain 5 7 0 -12 smooth

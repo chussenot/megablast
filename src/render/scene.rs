@@ -11,7 +11,6 @@
 
 use crate::events::GameEvent as V1Event;
 use crate::game::{Game, GameState as V1State};
-use crate::levels::EnemyKind as V1Kind;
 
 /// Top-level state (GD §12), flattened: the Playing sub-states the
 /// renderer cares about are their own variants.
@@ -668,214 +667,45 @@ pub enum SceneEvent {
 }
 
 impl SceneView {
-    /// Maps the sim onto the render contract. v1 lacks most §14 fields:
-    /// they stay at their defaults (see the module doc), and `world_ticks`
-    /// is supplied by [`V1Clock`] because v1 has no tick counter.
+    /// Minimal mapping of the frozen sim contract (merge shim; the full
+    /// field-by-field copy follows).
     pub fn from_game(game: &Game) -> Self {
-        let state = match game.state {
-            V1State::Menu => ViewState::Title,
-            V1State::Playing => ViewState::Playing,
-            V1State::Paused => ViewState::Paused,
-            V1State::Shop => ViewState::Shop,
-            V1State::GameOver => ViewState::GameOver,
-            V1State::Victory => ViewState::Victory,
-        };
         let p = &game.player;
-        let player = PlayerView {
-            x: p.x,
-            y: p.y,
-            prev_x: p.x,
-            prev_y: p.y,
-            alive: p.lives > 0,
-            hull: (p.hp / 34.0).ceil().clamp(0.0, 3.0) as u8,
-            invuln: (p.invuln_timer * 120.0) as u32,
-            invuln_cause: (p.invuln_timer > 0.0).then_some(InvulnCause::Hit),
-            ..Default::default()
-        };
-        let mut boss = None;
-        let mut enemies = Vec::with_capacity(game.enemies.len());
-        for (i, e) in game.enemies.iter().enumerate() {
-            let kind = match e.kind {
-                V1Kind::Popcorn => EnemyKind::Mote,
-                V1Kind::Diver => EnemyKind::Lancer,
-                V1Kind::Turret => EnemyKind::Bastion,
-                V1Kind::Weaver => EnemyKind::Loom,
-                V1Kind::Boss => {
-                    let max = crate::game::enemies::max_hp(e.kind);
-                    boss = Some(BossView {
-                        kind: BossKind::Warden,
-                        x: e.x,
-                        y: e.y,
-                        prev_x: e.x,
-                        prev_y: e.y,
-                        phase: 1,
-                        phase_count: 1,
-                        phase_hp: e.hp,
-                        phase_max_hp: max,
-                        invulnerable: false,
-                        overload: None,
-                        telegraph: None,
-                        timeout_ticks_left: 0,
-                        parts: vec![PartView {
-                            id: 0,
-                            kind: PartKind::Core,
-                            x: e.x,
-                            y: e.y,
-                            prev_x: e.x,
-                            prev_y: e.y,
-                            radius: 30.0,
-                            hp: e.hp,
-                            max_hp: max,
-                            alive: true,
-                            telegraph: None,
-                        }],
-                        entrance_progress: 1.0,
-                        defeat_progress: 0.0,
-                    });
-                    continue;
-                }
-            };
-            let facing = if kind == EnemyKind::Bastion {
-                (p.x - e.x).atan2(-(p.y - e.y))
-            } else {
-                std::f32::consts::PI
-            };
-            enemies.push(EnemyView {
-                id: i as u32,
-                kind,
-                x: e.x,
-                y: e.y,
-                prev_x: e.x,
-                prev_y: e.y,
-                radius: crate::game::enemies::RADIUS,
-                hp: e.hp,
-                max_hp: crate::game::enemies::max_hp(e.kind),
-                facing,
-                age: (e.age * 120.0) as u32,
-                telegraph: None,
-            });
-        }
         Self {
-            state,
-            sector: game.level.clamp(1, 3) as u8,
-            sector_name: ["HALO DRIFT", "FOUNDRY WARD", "THE CORE"][game.level.clamp(1, 3) - 1]
-                .into(),
+            state: view_state(game.state),
+            sector: game.sector,
+            sector_name: game.sector_name.into(),
             scroll_y: game.scroll_y,
-            bg_scroll_y: game.scroll_y,
+            bg_scroll_y: game.bg_scroll_y,
             score: game.score as u64,
-            credits: game.shop.cash,
-            lives: p.lives.min(255) as u8,
-            player,
-            loadout: LoadoutView {
-                cannon_tier: game.loadout.cannon_tier,
-                wing_lv: game.loadout.has_side as u8,
-                tail_lv: game.loadout.has_rear as u8,
-                drones_owned: game.loadout.drones,
+            credits: game.credits,
+            lives: game.lives,
+            world_ticks: game.world_ticks,
+            player: PlayerView {
+                x: p.x,
+                y: p.y,
+                prev_x: p.prev_x,
+                prev_y: p.prev_y,
+                alive: p.alive,
+                hull: p.hull,
+                max_hull: p.max_hull,
                 ..Default::default()
             },
-            enemies,
-            enemy_bullets: game
-                .enemy_bullets
-                .iter()
-                .map(|b| BulletView {
-                    kind: BulletKind::Pellet,
-                    x: b.x,
-                    y: b.y,
-                    vx: b.vx,
-                    vy: b.vy,
-                    radius: crate::game::enemies::BULLET_RADIUS,
-                    grazed: false,
-                    age: 60,
-                })
-                .collect(),
-            player_shots: game
-                .player_shots
-                .iter()
-                .map(|s| ShotView {
-                    weapon: if s.vx == 0.0 {
-                        Weapon::Cannon
-                    } else {
-                        Weapon::Wing
-                    },
-                    x: s.x,
-                    y: s.y,
-                    vx: s.vx,
-                    vy: s.vy,
-                    radius: crate::game::weapons::SHOT_RADIUS,
-                    focus: false,
-                    tier: game.loadout.cannon_tier,
-                })
-                .collect(),
-            pickups: game
-                .pickups
-                .iter()
-                .enumerate()
-                .map(|(i, k)| PickupView {
-                    id: i as u32,
-                    kind: if k.value >= 5 {
-                        PickupKind::Chip5
-                    } else {
-                        PickupKind::Chip1
-                    },
-                    x: k.x,
-                    y: k.y,
-                    prev_x: k.x,
-                    prev_y: k.y,
-                    vx: 0.0,
-                    vy: crate::game::enemies::PICKUP_FALL_SPEED,
-                    value: k.value,
-                    homing: false,
-                    ticks_left: 600,
-                    age: 60,
-                    from: None,
-                })
-                .collect(),
-            boss,
             ..Default::default()
         }
     }
 
-    /// Maps one frame's v1 events, stamped with `world_ticks`.
+    /// Maps one frame's sim events, stamped with `world_ticks`.
     pub fn events_from_game(events: &[V1Event], world_ticks: u64) -> Vec<(u64, SceneEvent)> {
         events
             .iter()
             .filter_map(|e| {
                 Some(match *e {
-                    V1Event::ShotFired { x, y } => SceneEvent::ShotFired {
-                        weapon: Weapon::Cannon,
-                        x,
-                        y,
-                    },
-                    V1Event::EnemyDamaged { x, y } => SceneEvent::EnemyDamaged {
-                        id: u32::MAX,
-                        kind: EnemyKind::Mote,
-                        x,
-                        y,
-                    },
-                    V1Event::EnemyDied { x, y, kind, .. } => SceneEvent::EnemyDied {
-                        id: u32::MAX,
-                        kind: match kind {
-                            V1Kind::Diver => EnemyKind::Lancer,
-                            V1Kind::Turret => EnemyKind::Bastion,
-                            V1Kind::Weaver => EnemyKind::Loom,
-                            _ => EnemyKind::Mote,
-                        },
-                        x,
-                        y,
-                        by_megablast: false,
-                        facing: std::f32::consts::PI,
-                    },
-                    V1Event::BossHit { x, y } => SceneEvent::BossDamaged { part: None, x, y },
-                    V1Event::PlayerHit { x, y } => SceneEvent::PlayerHit { x, y, hull_left: 2 },
-                    V1Event::PlayerDied { x, y } => SceneEvent::PlayerDied { x, y },
-                    V1Event::PlayerRespawned { x, y } => SceneEvent::PlayerRespawned { x, y },
-                    V1Event::CreditCollected { value } => SceneEvent::CreditCollected { value },
-                    V1Event::ShopItemBought { .. } => SceneEvent::ShopItemBought,
-                    V1Event::ShopItemSold { .. } => SceneEvent::ShopItemSold,
-                    V1Event::BossPatternChanged
-                    | V1Event::LevelCleared
-                    | V1Event::GameOver
-                    | V1Event::Victory => return None,
+                    V1Event::PlayerHit { x, y, hull_left } => {
+                        SceneEvent::PlayerHit { x, y, hull_left }
+                    }
+                    V1Event::PlayerDied { x, y, .. } => SceneEvent::PlayerDied { x, y },
+                    _ => return None,
                 })
             })
             .map(|e| (world_ticks, e))
@@ -883,19 +713,27 @@ impl SceneView {
     }
 }
 
-/// v1 has no `world_ticks` (GD §14.2 #2): this counts unpaused playing
-/// ticks from real frame time instead. Delete with the v1 adapter.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct V1Clock {
-    ticks: f64,
+fn view_state(s: V1State) -> ViewState {
+    match s {
+        V1State::Title => ViewState::Title,
+        V1State::Attract => ViewState::Attract,
+        V1State::SectorIntro => ViewState::SectorIntro,
+        V1State::Playing(_) => ViewState::Playing,
+        V1State::Paused => ViewState::Paused,
+        V1State::SectorClear => ViewState::SectorClear,
+        V1State::Shop => ViewState::Shop,
+        V1State::GameOver => ViewState::GameOver,
+        V1State::Victory => ViewState::Victory,
+    }
 }
 
+/// Reads the sim's `world_ticks` (kept for the existing call sites).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct V1Clock;
+
 impl V1Clock {
-    pub fn advance(&mut self, game: &Game, real_dt: f32) -> u64 {
-        if game.state == V1State::Playing {
-            self.ticks += real_dt.clamp(0.0, 0.1) as f64 * crate::TICKS_PER_SECOND as f64;
-        }
-        self.ticks as u64
+    pub fn advance(&mut self, game: &Game, _real_dt: f32) -> u64 {
+        game.world_ticks
     }
 }
 
@@ -909,14 +747,20 @@ mod tests {
         let scene = SceneView::from_game(&game);
         assert_eq!(scene.state, ViewState::Title);
         assert_eq!(scene.player.x, game.player.x);
-        assert_eq!(scene.player.hull, 3);
         assert!(scene.enemies.is_empty());
     }
 
     #[test]
     fn v1_events_are_stamped() {
         let ev = SceneView::events_from_game(
-            &[V1Event::PlayerHit { x: 1.0, y: 2.0 }, V1Event::LevelCleared],
+            &[
+                V1Event::PlayerHit {
+                    x: 1.0,
+                    y: 2.0,
+                    hull_left: 2,
+                },
+                V1Event::Paused,
+            ],
             42,
         );
         assert_eq!(ev.len(), 1);

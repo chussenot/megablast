@@ -1,0 +1,22 @@
+score 1
+title boss defeated (SFX)
+tempo 0 60
+length 2.8
+tail 1.0
+seed 1
+include sfx.inc
+master gain=0
+note 0 0.8 fx_boom C1 127
+note 0 0.6 fx_noise A5 120
+note 0.4 0.8 fx_boom F1 120
+note 0.4 0.6 fx_noise D6 112
+note 0.8 0.8 fx_boom A0 124
+note 0.8 0.8 fx_noise G5 116
+note 1.2 1.2 fx_boom D1 127
+note 1.2 1.4 fx_noise C7 120
+note 1.2 0.5 kit_kick A1 127
+note 0 2 fx_sweep D5 96
+ramp fx_sweep.pitch 0 2 0 -3600
+note 2 0.8 fx_bell D6 100
+note 2 0.8 fx_bell A6 100
+note 2.1 0.7 fx_bell E7 104

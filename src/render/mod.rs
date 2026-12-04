@@ -372,7 +372,7 @@ impl Renderer {
             state: FrameState::default(),
             effects: EffectsLevel::from_env(),
             last_stats: FrameStats::default(),
-            v1_clock: V1Clock::default(),
+            v1_clock: V1Clock,
             v1_last: None,
         }
     }

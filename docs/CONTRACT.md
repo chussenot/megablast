@@ -1,0 +1,89 @@
+# Simulation → Render / Audio contract
+
+Owner: Gameplay Engineer. Source of truth: GAMEPLAY_DESIGN.md §14 and §14.2;
+this file records how they were realised in code and every deviation.
+`tests/contract.rs` breaks when a consumer-visible shape changes.
+
+## Rules
+
+- `src/game` is read-only to consumers: read `pub` fields, never write them.
+- One tick = 1/120 s. Timers are in ticks unless the name ends in `_s`.
+- Coordinates: 600×800 playfield, y down.
+- **Angles are radians, 0 = straight up, positive = clockwise (toward +x).**
+  Direction of angle `a` is `(sin a, −cos a)`. `Enemy.facing`, telegraph
+  shapes, `Beam.angle` and `EnemyDied.facing` all use this convention.
+- Moving entities carry `prev_x/prev_y` (previous tick) for interpolation;
+  bullets and shots are extrapolated from `vx/vy` instead.
+- Hitstop: `Game.hitstop > 0` freezes the world; render with alpha = 1.
+
+## Events (`src/events.rs`)
+
+`Game.events: Vec<GameEvent>` is filled by `tick()` and drained by the frame
+loop, which stamps every event with `Game.world_ticks` (§14.2 #1). The
+variant list is §14.1 verbatim, plus `EffectsChanged { reduced }` (see
+deviations). `GameEvent::name()` and `events::EVENT_NAMES` give stable names.
+`GameEvent` is `Clone`, not `Copy` (`BulletsCancelled.positions` is a `Vec`).
+
+Payload enums: `KillCause`, `CancelCause`, `ChainBreakCause`, `DroneLossCause`
+(in `events.rs`); `Weapon`, `BulletKind`, `BeamKind`, `TelegraphShape`,
+`PartId` (= index into `Boss.parts`), `MenuKind`, `Item`, `FailReason`,
+`TallyLine`, `Rank`, `GameState`, `Hint` (in `game`); `EnemyKind`,
+`BossKind`, `Edge`, `Pace`, `PatternId` (in `levels`).
+
+`StateChanged { from, to }` fires on **every** change of `Game.state`,
+sub-states included (`Playing(Waves)` → `Playing(BossWarning)` …).
+
+## State (`src/game`)
+
+| Type | Where | Notes |
+|---|---|---|
+| `GameState` | `game` | `Title, Attract, SectorIntro, Playing(PlayPhase), Paused, SectorClear, Shop, GameOver, Victory` |
+| `PlayPhase` | `game` | `Waves, MidBossGate, MidBossWarning, MidBoss, BossGate, BossWarning, Boss, BossDefeated` |
+| `GameState::in_sector()` | `game` | `SectorIntro` or any `Playing(_)` |
+| `Input` | `game` | `up down left right fire focus megablast pause confirm back`; `to_bits/from_bits` (u16), `ALL_HELD` |
+| `Game` | `game` | every §14 field, plus `effects_reduced`, `drones`, `megablast`, `chain`, `enemies`, `enemy_bullets`, `beams`, `player_shots`, `pickups`, `boss`, `shop`, `telegraph_prims`, `telemetry` |
+| `Player` | `game::player` | §14 fields + `bank_ticks: i8` (§14.2 #11); hitbox `CORE_RADIUS` 3, `PLAYER_RADIUS` 12 is the visual half-size |
+| `Loadout` | `game::weapons` | `cannon_tier, wing_lv, tail_lv, magnet_lv, capacitor_lv, drones_owned` |
+| `Drone` | `game::weapons` | §14 fields |
+| `Megablast`, `Shockwave`, `Chain` | `game::megablast` | §14 fields |
+| `Enemy` | `game::enemies` | §14 fields + `age` (ticks, §14.2 #6) |
+| `Telegraph`, `TelegraphShape`, `TelegraphPrim`, `PrimKind` | `game::telegraph` | §14 / §14.2 #8 |
+| `Bullet`, `BulletKind`, `Beam`, `BeamKind`, `BeamState` | `game::bullets` | `Beam.prev_x0/prev_y0/prev_angle` (§14.2 #5); `HEAVY_FUSE_TICKS`, `HEAVY_BURST_DISTANCE` (§14.2 #9) |
+| `Shot`, `Weapon` | `game::weapons` | §14 fields (+ `damage`) |
+| `Pickup`, `PickupKind` | `game::pickups` | `id, kind, x, y, prev_x, prev_y, vx, vy, value, homing, ticks_left, age, from` (§14.2 #4) |
+| `Boss`, `Part`, `Capsule`, `PartKind` | `game::boss` | §14 fields (+ `radius`, `hit_flash` on `Boss`) |
+| `Tally`, `TallyLine`, `Rank` | `game::tally` | `lines: Vec<(TallyLine, value, bonus)>` |
+| `ShopView`, `ItemView`, `Item` | `game::shop` | `Game.shop: Option<ShopView>` is live while in `Shop`; cursor 0–7 = `Item::ALL`, 8 = LAUNCH |
+| `MenuView`, `MenuKind`, `MenuItem`, `ConfirmPrompt` | `game::menu` | `Game.menu: Option<MenuView>` |
+| `EdgeWarning` | `game::waves` | §14 fields |
+| `Telemetry` | `game::telemetry` | §13 design-bug counters (tools only) |
+
+Engine caps (§14): enemies 64, enemy bullets 300, player shots 256,
+pickups 400, beams 8.
+
+## Deviations from §14 (all additive)
+
+1. `Game.hint` is `Option<(Hint, u32 ticks_left)>` (§14.2 #10 supersedes §14).
+2. `Game.effects_reduced: bool` holds EFFECTS: FULL / REDUCED (§14.2 #13);
+   `MenuItem::Effects` is in the Title and Pause menus; toggling emits the
+   extra event `EffectsChanged { reduced }` so `main.rs` can persist it.
+3. `MenuView.confirm_prompt` is `Option<ConfirmPrompt { item, yes }>`.
+4. `TallyLine` adds `Lives` and `Credits` for the Victory tally (§11).
+5. `Boss.radius` and `Boss.hit_flash` are exposed for the boss core.
+6. `Game.shop` is the `ShopView` (`None` outside the Shop).
+7. `Game.resume_freeze: u8` counts down the 48-tick freeze after RESUME
+   (§14.2 #12); the world (and `state_ticks`) does not advance while > 0.
+8. Flow timings live in `game::flow` (`INTRO_TICKS`, `CLEAR_TICKS`,
+   `GAME_OVER_TICKS`, `SHOP_LOCKOUT_TICKS`, `SELL_HOLD_TICKS`, …).
+   `Game.menu` is `None` during the 240-tick GameOver sequence, then the
+   GameOver menu with the cursor on RETRY.
+
+9. Hull hits, death, respawn and the Power Core live in `game::damage`;
+   the Power Core is a `Pickup { kind: PowerCore, value: dropped tier,
+   ticks_left }`.
+
+## Persistence (`main.rs`)
+
+`<data dir>/megablast/save.txt`: high score, volume, effects (0/1), one
+decimal per line; written on `RunEnded`, `VolumeChanged`, `EffectsChanged`;
+never by `--autoplay` runs. `QuitRequested` exits the event loop.

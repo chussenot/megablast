@@ -1,0 +1,11 @@
+score 1
+title boss pattern (SFX)
+tempo 0 60
+length 0.35
+tail 0.1
+seed 1
+include sfx.inc
+master gain=1.7
+note 0 0.35 fx_sweep D3 96
+ramp fx_sweep.pitch 0 0.35 -500 0
+note 0 0.35 fx_tone D4 60

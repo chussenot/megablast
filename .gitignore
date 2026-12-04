@@ -20,3 +20,6 @@
 
 # Beads / Dolt files (added by bd init)
 *.gate.lock*
+
+# Rendered audio previews (scripts/render-previews.sh): never committed.
+/audio/previews

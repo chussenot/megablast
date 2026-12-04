@@ -1,0 +1,14 @@
+score 1
+title boss phase changed (SFX)
+tempo 0 60
+length 1.0
+tail 0.5
+seed 1
+include sfx.inc
+master gain=0
+note 0 0.7 fx_boom D1 124
+note 0 0.4 kit_kick A1 124
+note 0 0.9 fx_sweep D3 100
+note 0 0.9 fx_sweep Eb3 96
+ramp fx_sweep.pitch 0 0.9 0 1200
+note 0 0.6 fx_noise C6 104
