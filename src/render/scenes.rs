@@ -91,6 +91,19 @@ pub const NAMES: &[&str] = &[
     "megablast_50",
     "fx_mix",
     "fx_mix_reduced",
+    "boss_sentinel_p1",
+    "boss_sentinel_p2",
+    "boss_warden_p1",
+    "boss_warden_p2",
+    "boss_crucible_p1",
+    "boss_crucible_p2",
+    "boss_crucible_p3",
+    "boss_megalith_p1",
+    "boss_megalith_p2",
+    "boss_megalith_p3",
+    "boss_defeat_start",
+    "boss_defeat_mid",
+    "boss_defeat_end",
     "title",
     "attract",
     "sector_intro",
@@ -122,6 +135,17 @@ pub fn build(name: &str) -> Option<BuiltScene> {
         "megablast_20" => megablast_at(0.20),
         "megablast_50" => megablast_at(0.50),
         "fx_mix" => fx_mix(EffectsLevel::Full),
+        n if n.starts_with("boss_defeat_") => boss_defeat(&n[12..]),
+        n if n.starts_with("boss_") && n.len() > 8 && n.as_bytes()[n.len() - 2] == b'p' => {
+            let phase = n.as_bytes()[n.len() - 1] - b'0';
+            let kind = match &n[5..n.len() - 3] {
+                "sentinel" => BossKind::Sentinel,
+                "warden" => BossKind::Warden,
+                "crucible" => BossKind::Crucible,
+                _ => BossKind::Megalith,
+            };
+            boss_scene(kind, phase)
+        }
         "title" | "attract" | "sector_intro" | "boss_warning" | "tally" | "shop" | "pause"
         | "game_over" | "victory" | "wipe_mid" => screen(name),
         "fx_mix_reduced" => fx_mix(EffectsLevel::Reduced),
@@ -1106,6 +1130,115 @@ fn screen(name: &str) -> BuiltScene {
     b
 }
 
+/// A boss in `phase` (step 8): phase 2 shows the post-break shield and
+/// a destroyed part; later phases keep the part destroyed.
+fn boss_view(kind: BossKind, phase: u8) -> BossView {
+    let mut b = match kind {
+        BossKind::Megalith => megalith(phase),
+        _ => sentinel(),
+    };
+    b.kind = kind;
+    b.phase = phase;
+    b.overload = None;
+    let (cr, parts): (f32, Vec<(f32, f32, f32)>) = match kind {
+        BossKind::Sentinel | BossKind::SentinelMk2 => {
+            (26.0, vec![(-50.0, 8.0, 16.0), (50.0, 8.0, 16.0)])
+        }
+        BossKind::Warden => (30.0, vec![(-80.0, 12.0, 20.0), (80.0, 12.0, 20.0)]),
+        BossKind::Crucible => (34.0, vec![(-110.0, 40.0, 24.0), (110.0, 40.0, 24.0)]),
+        BossKind::Megalith => (
+            40.0,
+            vec![
+                (-150.0, 10.0, 22.0),
+                (150.0, 10.0, 22.0),
+                (-70.0, 100.0, 22.0),
+                (70.0, 100.0, 22.0),
+            ],
+        ),
+    };
+    b.phase_count = match kind {
+        BossKind::Sentinel | BossKind::SentinelMk2 | BossKind::Warden => 2,
+        _ => 3,
+    };
+    let (x, y) = (300.0, 200.0);
+    b.x = x;
+    b.y = y;
+    b.prev_x = x;
+    b.prev_y = y;
+    b.parts =
+        std::iter::once(boss_part(0, PartKind::Core, x, y, cr))
+            .chain(parts.iter().enumerate().map(|(i, &(dx, dy, r))| {
+                boss_part(i as u32 + 1, PartKind::Emitter, x + dx, y + dy, r)
+            }))
+            .collect();
+    if phase >= 2 {
+        b.parts[1].alive = false;
+    }
+    b.invulnerable = phase == 2;
+    if kind == BossKind::Megalith && phase == 3 {
+        b.overload = Some(200);
+    }
+    b
+}
+
+fn boss_scene(kind: BossKind, phase: u8) -> BuiltScene {
+    let mut s = base(2400);
+    s.state = ViewState::Boss;
+    s.sector = match kind {
+        BossKind::Warden => 1,
+        BossKind::Sentinel | BossKind::Crucible => 2,
+        _ => 3,
+    };
+    s.boss = Some(boss_view(kind, phase));
+    if phase == 1 {
+        s.boss.as_mut().unwrap().parts[2].telegraph = Some(Telegraph {
+            ticks: 40,
+            duration: 60,
+            shape: TelegraphShape::Glow,
+        });
+    }
+    let mut b = BuiltScene::new(s);
+    if phase == 2 {
+        b.events
+            .push((2335, SceneEvent::BossPhaseChanged { phase: 2 }));
+    }
+    b
+}
+
+/// The Crucible's defeat chain at its start, middle and end (step 8).
+fn boss_defeat(at: &str) -> BuiltScene {
+    let t = match at {
+        "start" => 2010u64,
+        "mid" => 2240,
+        _ => 2490,
+    };
+    let mut s = base(t);
+    s.state = ViewState::BossDefeated;
+    let mut boss = boss_view(BossKind::Crucible, 3);
+    boss.defeat_progress = ((t - 2000) as f32 / 480.0).min(1.0);
+    s.boss = Some(boss);
+    let mut b = BuiltScene::new(s);
+    for k in 0..10u64 {
+        let tick = 2000 + k * 48;
+        if tick <= t {
+            let a = k as f32 * 2.1;
+            b.events.push((
+                tick,
+                SceneEvent::BossExplosion {
+                    x: 300.0 + 80.0 * a.sin(),
+                    y: 200.0 + 50.0 * a.cos(),
+                    large: k % 3 == 2,
+                },
+            ));
+        }
+    }
+    if t >= 2480 {
+        b.events
+            .push((2480, SceneEvent::BossDefeated { x: 300.0, y: 200.0 }));
+    }
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1209,6 +1342,49 @@ mod tests {
         ] {
             let texts = build(name).unwrap().frame().texts;
             assert!(texts.iter().any(|t| t.text == title), "{name}: no {title}");
+        }
+    }
+
+    /// Step 8: hull, part and core roles per phase; destroyed parts in
+    /// `DEAD`; the shield while invulnerable.
+    #[test]
+    fn boss_phases_draw_their_roles() {
+        use crate::render::palette::{DEAD, HOT_CORE, T4_CRIMSON};
+        for name in NAMES
+            .iter()
+            .filter(|n| n.starts_with("boss_") && n.contains("_p"))
+        {
+            let b = build(name).unwrap();
+            let d = b.frame();
+            let r = d.range(Layer::L5, Layer::L5);
+            let l5 = &d.instances[r.start as usize..r.end as usize];
+            let rgb = |c: crate::render::palette::Srgba| [c.0[0], c.0[1], c.0[2]];
+            assert!(
+                l5.iter().any(|i| rgb(i.c1) == rgb(T4_CRIMSON)),
+                "{name}: hull"
+            );
+            assert!(
+                l5.iter().any(|i| rgb(i.c1) == rgb(HOT_CORE)),
+                "{name}: core"
+            );
+            let boss = b.scene.boss.as_ref().unwrap();
+            if boss.parts.iter().any(|p| !p.alive) {
+                assert!(
+                    l5.iter().any(|i| rgb(i.c1) == rgb(DEAD)),
+                    "{name}: destroyed part"
+                );
+            }
+            if boss.invulnerable {
+                assert!(
+                    l5.iter()
+                        .any(|i| i.id() == HEXAGON && i.c1.0[0] == 255 && i.c1.0[1] == 255),
+                    "{name}: shield"
+                );
+            }
+        }
+        for at in ["start", "mid", "end"] {
+            let d = build(&format!("boss_defeat_{at}")).unwrap().frame();
+            assert!(d.range(Layer::L8, Layer::L8).len() >= 5, "defeat {at}");
         }
     }
 
