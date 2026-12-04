@@ -75,12 +75,21 @@ impl BuiltScene {
     }
 }
 
-pub const NAMES: &[&str] = &["swatches", "gallery", "showcase", "stress"];
+pub const NAMES: &[&str] = &[
+    "swatches",
+    "gallery",
+    "showcase",
+    "boss_overload_focus",
+    "focus_graze",
+    "stress",
+];
 
 pub fn build(name: &str) -> Option<BuiltScene> {
     Some(match name {
         "swatches" => swatches(),
         "gallery" => gallery(),
+        "boss_overload_focus" => boss_overload_focus(),
+        "focus_graze" => focus_graze(),
         "showcase" => showcase(),
         "stress" => stress(),
         _ => return None,
@@ -127,26 +136,244 @@ fn base(world_ticks: u64) -> SceneView {
     }
 }
 
+fn enemy(id: u32, kind: EnemyKind, x: f32, y: f32) -> EnemyView {
+    EnemyView {
+        id,
+        kind,
+        x,
+        y,
+        prev_x: x,
+        prev_y: y,
+        radius: 12.0,
+        hp: 10,
+        max_hp: 10,
+        facing: std::f32::consts::PI,
+        age: 300,
+        telegraph: None,
+    }
+}
+
+fn pickup(id: u32, kind: PickupKind, x: f32, y: f32) -> PickupView {
+    PickupView {
+        id,
+        kind,
+        x,
+        y,
+        prev_x: x,
+        prev_y: y,
+        vx: 0.0,
+        vy: 0.0,
+        value: 1,
+        homing: false,
+        ticks_left: 900,
+        age: 120,
+        from: None,
+    }
+}
+
+fn shot(weapon: Weapon, x: f32, y: f32, focus: bool) -> ShotView {
+    ShotView {
+        weapon,
+        x,
+        y,
+        vx: 0.0,
+        vy: -900.0,
+        radius: 3.0,
+        focus,
+        tier: 2,
+    }
+}
+
+/// Every entity kind plus 160 bullets of all kinds, bullets kept apart
+/// from each other and from the entities so centre pixels are testable.
 fn showcase() -> BuiltScene {
     let mut s = base(600);
-    for i in 0..160u32 {
-        let kind = [
-            BulletKind::Pellet,
-            BulletKind::Needle,
-            BulletKind::Orb,
-            BulletKind::Heavy,
-        ][(i % 4) as usize];
-        let x = 40.0 + 520.0 * hash01(i, 1);
-        let y = 120.0 + 420.0 * hash01(i, 2);
-        s.enemy_bullets.push(bullet(
-            kind,
-            x,
-            y,
-            std::f32::consts::PI + hash01(i, 3) - 0.5,
-            160.0,
+    let kinds = [
+        EnemyKind::Mote,
+        EnemyKind::Skiff,
+        EnemyKind::Lancer,
+        EnemyKind::Riser,
+        EnemyKind::Loom,
+        EnemyKind::Bastion,
+        EnemyKind::Bulwark,
+    ];
+    for (i, k) in kinds.into_iter().enumerate() {
+        s.enemies
+            .push(enemy(i as u32, k, 50.0 + i as f32 * 83.0, 110.0));
+    }
+    s.pickups = vec![
+        pickup(0, PickupKind::Chip1, 120.0, 600.0),
+        pickup(1, PickupKind::Chip5, 160.0, 600.0),
+        pickup(2, PickupKind::Shard, 200.0, 600.0),
+        pickup(3, PickupKind::PowerCore, 460.0, 600.0),
+    ];
+    for i in 0..4 {
+        s.player_shots.push(shot(
+            Weapon::Cannon,
+            292.0 + i as f32 * 5.0,
+            620.0 - i as f32 * 40.0,
+            false,
         ));
     }
+    s.player_shots.push(shot(Weapon::Wing, 250.0, 640.0, false));
+    s.player_shots.push(shot(Weapon::Tail, 300.0, 760.0, false));
+    s.player_shots
+        .push(shot(Weapon::Drone, 340.0, 640.0, false));
+    s.drones = vec![DroneView {
+        x: 250.0,
+        y: 720.0,
+        prev_x: 250.0,
+        prev_y: 720.0,
+        integrity: 3,
+        max_integrity: 4,
+        wrecked: false,
+        shielding: false,
+    }];
+    s.megablast.stocks = 1;
+    s.megablast.capacity = 2;
+    // 160 bullets on a jittered grid in y 170-540: no overlaps.
+    let kinds = [
+        BulletKind::Pellet,
+        BulletKind::Needle,
+        BulletKind::Orb,
+        BulletKind::Heavy,
+    ];
+    for i in 0..160u32 {
+        let (col, row) = (i % 16, i / 16);
+        let kind = kinds[((i * 7 + row) % 4) as usize];
+        let x = 22.0 + col as f32 * 37.0 + 4.0 * (hash01(i, 1) - 0.5);
+        let y = 180.0 + row as f32 * 37.0 + 4.0 * (hash01(i, 2) - 0.5);
+        let a = std::f32::consts::PI + hash01(i, 3) - 0.5;
+        s.enemy_bullets.push(bullet(kind, x, y, a, 160.0));
+    }
     BuiltScene::new(s)
+}
+
+fn megalith(phase: u8) -> BossView {
+    let part = |id, kind, x: f32, y: f32, r| PartView {
+        id,
+        kind,
+        x,
+        y,
+        prev_x: x,
+        prev_y: y,
+        radius: r,
+        hp: 100,
+        max_hp: 100,
+        alive: true,
+        telegraph: None,
+    };
+    BossView {
+        kind: BossKind::Megalith,
+        x: 300.0,
+        y: 190.0,
+        prev_x: 300.0,
+        prev_y: 190.0,
+        phase,
+        phase_count: 3,
+        phase_hp: 400,
+        phase_max_hp: 1000,
+        invulnerable: false,
+        overload: Some(200),
+        telegraph: None,
+        timeout_ticks_left: 3600,
+        parts: vec![
+            part(0, PartKind::Core, 300.0, 190.0, 40.0),
+            part(1, PartKind::Emitter, 150.0, 200.0, 22.0),
+            part(2, PartKind::Emitter, 450.0, 200.0, 22.0),
+            part(3, PartKind::Emitter, 230.0, 290.0, 22.0),
+            part(4, PartKind::Emitter, 370.0, 290.0, 22.0),
+        ],
+        entrance_progress: 1.0,
+        defeat_progress: 0.0,
+    }
+}
+
+/// Megalith P3 Overload: 220 bullets, focus fire on a hit core, Needle
+/// streams down the shot column.
+fn boss_overload_focus() -> BuiltScene {
+    let mut s = base(2400);
+    s.state = ViewState::Boss;
+    s.sector = 3;
+    s.boss = Some(megalith(3));
+    s.player.focus = true;
+    s.player.x = 300.0;
+    s.player.y = 690.0;
+    s.player.prev_x = 300.0;
+    s.player.prev_y = 690.0;
+    for i in 0..12 {
+        s.player_shots.push(shot(
+            Weapon::Cannon,
+            296.0 + (i % 2) as f32 * 8.0,
+            640.0 - i as f32 * 36.0,
+            true,
+        ));
+    }
+    for i in 0..200u32 {
+        let a = i as f32 * std::f32::consts::TAU / 50.0 + (i / 50) as f32 * 0.06;
+        let r = 90.0 + (i / 50) as f32 * 70.0;
+        s.enemy_bullets.push(bullet(
+            if i % 3 == 0 {
+                BulletKind::Orb
+            } else {
+                BulletKind::Pellet
+            },
+            300.0 + a.sin() * r,
+            190.0 - a.cos() * r,
+            a,
+            140.0,
+        ));
+    }
+    for i in 0..20u32 {
+        let x = if i % 2 == 0 { 282.0 } else { 318.0 };
+        s.enemy_bullets.push(bullet(
+            BulletKind::Needle,
+            x,
+            420.0 + (i / 2) as f32 * 26.0,
+            std::f32::consts::PI,
+            300.0,
+        ));
+    }
+    let mut b = BuiltScene::new(s);
+    b.events.push((
+        2399,
+        SceneEvent::BossDamaged {
+            part: None,
+            x: 300.0,
+            y: 230.0,
+        },
+    ));
+    b.events.push((
+        2400,
+        SceneEvent::BossDamaged {
+            part: None,
+            x: 300.0,
+            y: 230.0,
+        },
+    ));
+    b
+}
+
+/// Focus mode with grazes and stock arcs.
+fn focus_graze() -> BuiltScene {
+    let mut s = base(1200);
+    s.player.focus = true;
+    s.player.x = 300.0;
+    s.player.y = 600.0;
+    s.player.prev_x = 300.0;
+    s.player.prev_y = 600.0;
+    s.megablast.stocks = 2;
+    s.megablast.capacity = 3;
+    s.enemy_bullets
+        .push(bullet(BulletKind::Pellet, 318.0, 588.0, 2.5, 160.0));
+    s.enemy_bullets
+        .push(bullet(BulletKind::Pellet, 300.0, 600.0, 3.1, 160.0));
+    s.enemy_bullets
+        .push(bullet(BulletKind::Needle, 280.0, 610.0, 3.1, 160.0));
+    let mut b = BuiltScene::new(s);
+    b.events
+        .push((1200, SceneEvent::Graze { x: 318.0, y: 588.0 }));
+    b
 }
 
 fn stress() -> BuiltScene {

@@ -7,6 +7,7 @@
 //! `src/render/`.
 
 pub mod background;
+pub mod boss;
 pub mod entities;
 pub mod frame;
 pub mod fx;

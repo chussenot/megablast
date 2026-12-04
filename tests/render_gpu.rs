@@ -82,3 +82,50 @@ fn step1_sector_scenes_clear_to_the_sector_void() {
         img.at(2, 790)
     );
 }
+
+fn white(p: [u8; 4]) -> bool {
+    p[0] >= 250 && p[1] >= 250 && p[2] >= 250
+}
+
+#[test]
+fn step3_every_bullet_centre_is_white() {
+    let Some(mut r) = renderer() else { return };
+    for name in ["showcase", "boss_overload_focus"] {
+        let b = scenes::build(name).unwrap();
+        let img = render(&mut r, &b, [600, 800]);
+        let mut cores = 0;
+        for bl in &b.scene.enemy_bullets {
+            if !(0.0..600.0).contains(&bl.x) || !(0.0..800.0).contains(&bl.y) {
+                continue;
+            }
+            let overlapped = b.scene.enemy_bullets.iter().any(|o| {
+                !std::ptr::eq(o, bl)
+                    && (o.x - bl.x).hypot(o.y - bl.y) < 2.0 * (o.radius + bl.radius) + 4.0
+            });
+            if overlapped {
+                continue;
+            }
+            let (x, y) = (bl.x as u32, bl.y as u32);
+            assert!(
+                white(img.at(x, y)),
+                "{name}: bullet {bl:?} centre {:?}",
+                img.at(x, y)
+            );
+            cores += 1;
+        }
+        assert!(cores >= 100, "{name}: {cores} bullet cores");
+    }
+}
+
+#[test]
+fn step3_reticle_is_a_six_px_disc_and_reads_over_a_bullet() {
+    let Some(mut r) = renderer() else { return };
+    let b = scenes::build("focus_graze").unwrap();
+    let img = render(&mut r, &b, [600, 800]);
+    let (cx, cy) = (b.scene.player.x as u32, b.scene.player.y as u32);
+    let run = (cx - 8..cx + 8).filter(|&x| white(img.at(x, cy))).count();
+    assert!((5..=7).contains(&run), "reticle disc width {run}");
+    // The VOID gap ring separates the core from the bullet under it.
+    let gap = img.at(cx + 3, cy);
+    assert!(gap.iter().take(3).all(|&c| c < 130), "gap {gap:?}");
+}

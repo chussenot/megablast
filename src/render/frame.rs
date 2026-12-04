@@ -169,6 +169,28 @@ impl Ctx<'_> {
     }
 }
 
+/// Deterministic hash to [0, 1) (SplitMix64 finaliser); the render RNG.
+pub fn hash01(a: u64, salt: u64) -> f32 {
+    let mut x = a
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(salt.wrapping_mul(0xD1B5_4A32_D192_ED03));
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    (x >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// Smooth seeded value noise in [0, 1] at `rate` Hz.
+pub fn value_noise(t: f32, rate: f32, seed: u64) -> f32 {
+    let x = t.max(0.0) * rate;
+    let i = x.floor();
+    let f = x - i;
+    let f = f * f * (3.0 - 2.0 * f);
+    let a = hash01(i as u64, seed);
+    let b = hash01(i as u64 + 1, seed);
+    a + (b - a) * f
+}
+
 /// C8: k = clamp((n − 60) / 140, 0, 1).
 pub fn density_k(bullets: usize) -> f32 {
     ((bullets as f32 - 60.0) / 140.0).clamp(0.0, 1.0)
