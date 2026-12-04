@@ -27,7 +27,7 @@ pub const P_B4: f32 = 1.0;
 
 const CHUNK: f32 = 800.0;
 /// Title drift, px/s of `bg_scroll`, on the UI clock.
-const TITLE_DRIFT: f32 = 30.0;
+const TITLE_DRIFT: f32 = 40.0;
 
 /// The surface clear: the sector void in a sector, `VOID` elsewhere.
 pub fn clear_colour(scene: &SceneView) -> Srgba {

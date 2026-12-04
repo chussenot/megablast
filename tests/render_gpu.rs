@@ -569,3 +569,62 @@ fn step9_background_runs_are_identical() {
         assert!(a.px == c.px, "{name}: two runs differ");
     }
 }
+
+/// §8 step 10, headless: the real sim, played by the autopilot, rendered
+/// frame by frame (2 ticks per frame = 60 fps) with an uncaptured-error
+/// handler installed. Any wgpu validation error fails the run. The default
+/// 1,500 frames keep `cargo test` quick; the documented soak is
+/// `MEGABLAST_SOAK_FRAMES=36000` (10 minutes of play) in release.
+#[test]
+fn step10_soak_real_sim_has_no_wgpu_errors() {
+    use megablast::game::Game;
+    use megablast::playtest::{Autopilot, Skill};
+    use megablast::render::frame::FrameInput;
+    use megablast::render::scene::SceneView;
+    use megablast::render::RenderState;
+    use std::sync::{Arc, Mutex};
+
+    let Some(mut r) = renderer() else { return };
+    let errors = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = errors.clone();
+    r.device()
+        .on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+            log.lock().unwrap().push(e.to_string())
+        }));
+    let frames: u32 = std::env::var("MEGABLAST_SOAK_FRAMES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1_500);
+    let target = OffscreenTarget::new(&r, 600, 800);
+    let mut game = Game::with_seed(3);
+    let mut bot = Autopilot::new(3, Skill::Average);
+    let (mut drops, mut states) = (0u64, std::collections::BTreeSet::new());
+    for _ in 0..frames {
+        let prev = RenderState::from(&game);
+        let mut events = Vec::new();
+        for _ in 0..2 {
+            let input = bot.input(&game);
+            game.tick(&input, megablast::FIXED_DT);
+            let t = game.world_ticks;
+            events.extend(game.events.drain(..).map(|e| (t, e)));
+        }
+        let scene = SceneView::from_game(&game);
+        states.insert(format!("{:?}", scene.state));
+        let events = SceneView::events_from_game(&events);
+        let input = FrameInput {
+            scene: &scene,
+            prev,
+            alpha: 1.0,
+            ui_dt: 2.0 / 120.0,
+            events: &events,
+            effects: r.effects(),
+        };
+        r.render_to_view(&target.frame_target(), &input);
+        drops += r.last_stats().drops as u64;
+    }
+    // The readback waits for every submitted frame.
+    target.read_rgba(&r).expect("readback");
+    eprintln!("soak: {frames} frames, states {states:?}, {drops} dropped instances");
+    let errors = errors.lock().unwrap();
+    assert!(errors.is_empty(), "wgpu errors: {errors:?}");
+}

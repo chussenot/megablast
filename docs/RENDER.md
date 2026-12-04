@@ -95,7 +95,7 @@ count. Signature elements wrap far off screen, so they never pop.
 | L2 B3 (0.55) | rails 36/564, braces /160, r 700 arcs | H-beam rails 60/540, braces /128, grate pairs /256 | rails 48/552, honeycomb beside the rails, 4 static spokes |
 | L2 B4 (1.0) | grid 64 × 96 | same | same |
 
-The title draws Halo Drift drifting 30 px/s on the UI clock; the Shop
+The title draws Halo Drift drifting 40 px/s on the UI clock (§6.5); the Shop
 draws none. Budgets: L0 ≤ 32 (Core iris rings use a third of
 `ring_segments`, the sun half), L1 ≤ 320, L2 background ≤ 300 of 384.
 Acceptance: `background::tests` measure each layer's parallax from the
@@ -136,4 +136,30 @@ protan/deutan/tritan simulations (Machado 2009) of `showcase` and
   white bullet centres, reticle disc (also during the blink), masked L4/L5
   luminance, colour-blind bullet signature, letterbox/HiDPI against the
   scaled capture, roster sizes and tier hues (background masked), the
-  step-9 background luminance cap and run identity, the resize storm.
+  step-9 background luminance cap and run identity, the resize storm,
+  and the step-10 soak (below).
+
+### Step 10 soak (headless stand-in for the 10-minute windowed run)
+
+`step10_soak_real_sim_has_no_wgpu_errors` plays the real sim with the
+autopilot (seed 3, average skill), renders every frame offscreen through
+`render_to_view` at 60 fps (2 ticks per frame) and installs a
+`Device::on_uncaptured_error` handler that records every wgpu error. It
+runs 1,500 frames under `cargo test`; the full soak is
+
+```sh
+MEGABLAST_SOAK_FRAMES=36000 cargo test --release --test render_gpu step10_soak -- --nocapture
+```
+
+Measured on the RADV Phoenix (Vulkan) adapter: 36,000 frames (10 minutes
+of play) through Title, SectorIntro, Playing, Boss, BossDefeated,
+SectorClear, Shop and GameOver in 6.2 s, 0 wgpu errors, 0 dropped
+instances. Limits: no surface (acquire/present and resize are covered by
+the resize-storm test, not here), and wgpu's `log` warnings are not
+captured (the crate installs no logger); validation errors are.
+
+Step 7's "±2 px of §6.5" is not automated: §6.5 gives single y values
+without saying whether they are ink centres, tops or baselines, so the
+check stays a snapshot review. Deliberate deviation: the title's HI line
+sits under the last menu row (§6.5 places it at y 600 for a two-row
+menu; the sim's title menu has three or four rows).
