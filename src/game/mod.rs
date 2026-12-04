@@ -14,6 +14,7 @@ pub mod megablast;
 pub mod menu;
 pub mod pickups;
 pub mod player;
+pub mod scoring;
 pub mod shop;
 pub mod tally;
 pub mod telegraph;
@@ -255,6 +256,8 @@ pub struct Game {
     scheduler: waves::Scheduler,
     next_id: u32,
     pub(crate) shop_state: shop::ShopState,
+    /// This sector's counters for the tally (§11).
+    pub(crate) stats: scoring::SectorStats,
 }
 
 impl Default for Game {
@@ -330,6 +333,7 @@ impl Game {
             scheduler: waves::Scheduler::new(script),
             next_id: 1,
             shop_state: shop::ShopState::default(),
+            stats: scoring::SectorStats::default(),
         }
     }
 
@@ -462,6 +466,7 @@ impl Game {
 
         for (kind, x, y) in self.scheduler.due(self.scroll_y) {
             let id = self.next_id();
+            self.stats.spawned += 1;
             self.enemies
                 .push(enemies::spawn(id, kind, x, y, target.0, target.1));
             self.events.push(GameEvent::EnemySpawned {
@@ -487,6 +492,7 @@ impl Game {
             self.resolve_collisions();
         }
         self.collect_pickups();
+        self.tick_chain();
         self.check_boss_defeated();
         self.tick_boss_defeated();
         self.raise_high_score();
@@ -623,9 +629,12 @@ impl Game {
                 (None, boss.x, boss.y)
             }
         };
+        let kind = boss.kind;
+        self.chain_refresh();
+        self.add_charge(dmg * scoring::BOSS_DAMAGE_CHARGE);
         if tick.is_multiple_of(6) {
             self.events.push(GameEvent::BossDamaged {
-                boss: boss.kind,
+                boss: kind,
                 part,
                 x,
                 y,
@@ -643,16 +652,26 @@ impl Game {
             return;
         }
         let e = self.enemies.remove(i);
+        self.kill_enemy(e, KillCause::Shot);
+    }
+
+    /// Score, chain, charge and chips for a dead enemy (§5, §6, §7.1).
+    pub(crate) fn kill_enemy(&mut self, e: Enemy, cause: KillCause) {
         let st = enemies::stats(e.kind);
-        self.score += st.score;
+        self.stats.kills += 1;
+        self.chain_add(1);
+        let score = self.add_score_mult(st.score);
+        if cause == KillCause::Shot {
+            self.add_charge(st.charge);
+        }
         self.events.push(GameEvent::EnemyDied {
             id: e.id,
             kind: e.kind,
             x: e.x,
             y: e.y,
             credit_value: st.credits,
-            score: st.score,
-            cause: KillCause::Shot,
+            score,
+            cause,
             facing: e.facing,
         });
         self.drop_chips(e.x, e.y, st.credits);

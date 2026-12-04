@@ -102,6 +102,12 @@ impl Game {
         self.scheduler = waves::Scheduler::new(script);
         self.reset_arena();
         self.rebuild_drones();
+        self.stats = super::scoring::SectorStats::default();
+        // Partial charge carries over as a fraction of the stock cost (§4).
+        let cost = super::megablast::stock_cost(n);
+        let mb = &mut self.megablast;
+        mb.meter *= cost as f32 / mb.stock_cost as f32;
+        mb.stock_cost = cost;
         self.controls_card = n == 1;
         self.hitstop = 0;
         self.player

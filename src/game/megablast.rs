@@ -63,3 +63,34 @@ impl Default for Chain {
         }
     }
 }
+
+/// Chain → score multiplier (§5): 0–9 ×1, 10–24 ×2, 25–49 ×3, 50–99 ×4,
+/// 100+ ×5.
+pub fn multiplier_for(count: u32) -> u8 {
+    match count {
+        0..=9 => 1,
+        10..=24 => 2,
+        25..=49 => 3,
+        50..=99 => 4,
+        _ => 5,
+    }
+}
+
+/// The first `ChainMilestone` above `count`: 10, 25, 50, 100, then +100.
+pub fn next_milestone(count: u32) -> u32 {
+    match count {
+        0..=9 => 10,
+        10..=24 => 25,
+        25..=49 => 50,
+        _ => (count / 100 + 1) * 100,
+    }
+}
+
+/// Charge per stock in sector `n` (§4).
+pub fn stock_cost(sector: u8) -> u32 {
+    match sector {
+        0 | 1 => 800,
+        2 => 1200,
+        _ => 1600,
+    }
+}

@@ -67,7 +67,9 @@ impl Game {
         if !self.player.vulnerable() {
             return;
         }
+        self.stats.hull_hits += 1;
         if self.player.hit(&mut self.events) {
+            self.stats.deaths += 1;
             return self.kill_player();
         }
         self.add_hitstop(HIT_HITSTOP);
@@ -202,6 +204,9 @@ impl Game {
                 self.hit_player();
                 return;
             }
+            if self.state.is_playing() {
+                self.try_graze(i);
+            }
             i += 1;
         }
     }
@@ -214,6 +219,10 @@ impl Game {
         d.since_absorb = 0;
         d.hit_flash = 4;
         let (integrity_left, x, y) = (d.integrity, d.x, d.y);
+        // Counts as a graze for charge and the chain, without score (§2.4).
+        self.add_charge(super::scoring::GRAZE_CHARGE);
+        self.chain_refresh();
+        let d = &mut self.drones[idx];
         self.events.push(GameEvent::DroneHit {
             idx: idx as u8,
             integrity_left,
