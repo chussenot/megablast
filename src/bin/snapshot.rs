@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use megablast::events::GameEvent;
-use megablast::game::{GameState, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
+use megablast::game::{PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
 use megablast::playtest::png;
 use megablast::playtest::scenario::{Director, Scenario};
 use megablast::playtest::Skill;
@@ -185,22 +185,15 @@ impl Frames {
 
 fn describe(d: &Director) -> String {
     let g = &d.game;
-    let state = match g.state {
-        GameState::Menu => "menu",
-        GameState::Playing => "playing",
-        GameState::Paused => "paused",
-        GameState::Shop => "shop",
-        GameState::GameOver => "game_over",
-        GameState::Victory => "victory",
-    };
+    let state = format!("{:?}", g.state).to_lowercase();
     format!(
-        "tick={} state={state} level={} score={} lives={} hp={:.0} cash={} enemies={} enemy_bullets={}",
+        "tick={} state={state} sector={} score={} lives={} hull={} credits={} enemies={} enemy_bullets={}",
         d.tick(),
-        g.level,
+        g.sector,
         g.score,
-        g.player.lives,
-        g.player.hp,
-        g.shop.cash,
+        g.lives,
+        g.player.hull,
+        g.credits,
         g.enemies.len(),
         g.enemy_bullets.len()
     )

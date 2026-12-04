@@ -3,7 +3,6 @@
 //! Fast in debug builds (a few seconds at most): no rendering, no GPU.
 
 use megablast::game::{Game, GameState, Input};
-use megablast::levels::EnemyKind;
 use megablast::playtest::{Autopilot, Skill};
 use megablast::FIXED_DT;
 
@@ -22,23 +21,16 @@ fn expert_bot_reaches_the_level_1_boss() {
         game.tick(&input, FIXED_DT);
         game.events.clear();
         assert_ne!(game.state, GameState::GameOver, "expert died in level 1");
-        if game
-            .enemies
-            .iter()
-            .any(|e| e.kind == EnemyKind::Boss && e.y >= 0.0)
-        {
+        if game.boss.is_some() {
             boss_seen_at = Some(tick);
             break;
         }
     }
     let tick = boss_seen_at.expect("expert bot never reached the level-1 boss");
-    assert_eq!(game.level, 1);
-    assert_eq!(game.state, GameState::Playing);
+    assert_eq!(game.sector, 1);
+    assert!(game.state.is_playing());
     assert!(game.score > 0, "it should have shot something on the way");
-    assert!(
-        game.player.lives >= 2,
-        "expert should not bleed lives in level 1"
-    );
+    assert!(game.lives >= 2, "expert should not bleed lives in level 1");
     assert!(tick > 80 * 120, "the boss can't appear before scroll 3200");
 }
 

@@ -13,6 +13,7 @@
 //! `--exit-after` quits cleanly after N wall-clock seconds, printing the
 //! frame rate achieved.
 
+use std::collections::HashSet;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,7 +26,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 use megablast::events;
-use megablast::game::{Game, GameState, Input};
+use megablast::game::{Game, Input};
 use megablast::playtest::{Autopilot, Skill};
 use megablast::render::{RenderState, Renderer, CLEAR_COLOR};
 use megablast::{FIXED_DT, TICKS_PER_SECOND};
@@ -161,6 +162,8 @@ struct App {
     startup_error: Option<String>,
     game: Game,
     input: Input,
+    /// Keys currently held.
+    held: HashSet<KeyCode>,
     accumulator: f32,
     last_update: Instant,
     render_prev: RenderState,
@@ -192,6 +195,7 @@ impl App {
             render_prev: RenderState::from(&game),
             game,
             input: Input::default(),
+            held: HashSet::new(),
             accumulator: 0.0,
             last_update: Instant::now(),
             render_alpha: 0.0,
@@ -216,23 +220,16 @@ impl App {
             .renderer
             .as_ref()
             .map_or("none".to_string(), |r| r.adapter_info().name.clone());
-        let state = match self.game.state {
-            GameState::Menu => "menu",
-            GameState::Playing => "playing",
-            GameState::Paused => "paused",
-            GameState::Shop => "shop",
-            GameState::GameOver => "game_over",
-            GameState::Victory => "victory",
-        };
+        let state = format!("{:?}", self.game.state).to_lowercase();
         format!(
             "megablast: {} frames in {secs:.1} s = {fps:.1} fps; {} ticks ({:.1} sim s); \
-             state={state} level={} score={} lives={}; adapter=\"{adapter}\"",
+             state={state} sector={} score={} lives={}; adapter=\"{adapter}\"",
             self.stats.frames,
             self.stats.ticks,
             self.stats.ticks as f64 / TICKS_PER_SECOND as f64,
-            self.game.level,
+            self.game.sector,
             self.game.score,
-            self.game.player.lives,
+            self.game.lives,
         )
     }
 }
@@ -384,23 +381,38 @@ impl ApplicationHandler for App {
 }
 
 impl App {
-    /// 8-directional movement (Arrow keys + WASD) + Space to fire + P/Esc
-    /// to pause, matched on `PhysicalKey` (key position) rather than the
-    /// logical `Key` so the bindings keep working on non-QWERTY layouts.
+    /// Tracks held keys (matched on `PhysicalKey`, so bindings survive
+    /// non-QWERTY layouts) and derives the sim's `Input` from them
+    /// (GAMEPLAY_DESIGN.md §1). Several keys share buttons, so the button
+    /// is held while any of its keys is.
     fn set_input_key(&mut self, physical_key: PhysicalKey, state: ElementState) {
-        let pressed = state == ElementState::Pressed;
         let PhysicalKey::Code(code) = physical_key else {
             return;
         };
-        match code {
-            KeyCode::ArrowUp | KeyCode::KeyW => self.input.up = pressed,
-            KeyCode::ArrowDown | KeyCode::KeyS => self.input.down = pressed,
-            KeyCode::ArrowLeft | KeyCode::KeyA => self.input.left = pressed,
-            KeyCode::ArrowRight | KeyCode::KeyD => self.input.right = pressed,
-            KeyCode::Space => self.input.fire = pressed,
-            KeyCode::KeyP | KeyCode::Escape => self.input.pause = pressed,
-            _ => {}
+        if state == ElementState::Pressed {
+            self.held.insert(code);
+        } else {
+            self.held.remove(&code);
         }
+        self.input = input_from_keys(&self.held);
+    }
+}
+
+/// The §1 key map.
+fn input_from_keys(held: &HashSet<KeyCode>) -> Input {
+    use KeyCode::*;
+    let any = |keys: &[KeyCode]| keys.iter().any(|k| held.contains(k));
+    Input {
+        up: any(&[ArrowUp, KeyW]),
+        down: any(&[ArrowDown, KeyS]),
+        left: any(&[ArrowLeft, KeyA]),
+        right: any(&[ArrowRight, KeyD]),
+        fire: any(&[Space, KeyZ, KeyJ]),
+        focus: any(&[ShiftLeft, ShiftRight, KeyL]),
+        megablast: any(&[KeyX, KeyK]),
+        pause: any(&[Escape, KeyP]),
+        confirm: any(&[Enter, NumpadEnter, Space, KeyZ, KeyJ]),
+        back: any(&[Backspace, KeyX, KeyK]),
     }
 }
 

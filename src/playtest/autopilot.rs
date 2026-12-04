@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::game::{enemies, player, shop, weapons, Game, GameState, Input};
+use crate::game::{player, shop, weapons, Game, GameState, Input, Item};
 use crate::game::{PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
 use crate::levels::EnemyKind;
 use crate::FIXED_DT;
@@ -41,7 +41,7 @@ use crate::FIXED_DT;
 /// `last_level_matches_level_data` test fails the moment `levels.rs`
 /// grows a level 3 without this being bumped. Only used to skip buying
 /// in the final shop, where leaving means Victory and cash is worthless.
-pub const LAST_LEVEL: usize = 2;
+pub const LAST_LEVEL: usize = crate::levels::LEGACY_LEVELS;
 
 /// The 9 candidate moves as `(dx, dy)` unit steps, standing still first so
 /// it wins exact ties (no jitter when nothing is going on).
@@ -193,9 +193,6 @@ const PICKUP_DY_SCALE: f32 = 0.35;
 const AIM_REROLL_TICKS: u32 = 30;
 /// While distracted, bullets beyond this range are not perceived.
 const DISTRACTED_SIGHT_PX: f32 = 90.0;
-/// Max distance (px) an enemy may have moved in one tick and still be
-/// matched to its previous position (fastest enemy: Diver, ~1.9 px/tick).
-const MATCH_RADIUS: f32 = 12.0;
 /// "Current spot is safe" threshold on the stand-still candidate's danger.
 const SAFE_DANGER: f32 = 1.0;
 /// Shop: give up and leave after this many button pulses in one visit (a
@@ -209,6 +206,8 @@ pub struct Mover {
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
+    /// Collision radius.
+    pub r: f32,
 }
 
 impl Mover {
@@ -220,7 +219,8 @@ impl Mover {
 /// An enemy as the bot perceives it: position, estimated velocity, kind.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SeenEnemy {
-    pub kind: EnemyKind,
+    /// `None` = the boss.
+    pub kind: Option<EnemyKind>,
     pub mover: Mover,
 }
 
@@ -235,9 +235,8 @@ pub struct View {
 }
 
 impl View {
-    /// Builds a view of `game`. `prev_enemies` (kind, x, y) is last
-    /// tick's enemy list, used to estimate enemy velocities.
-    pub fn observe(game: &Game, prev_enemies: &[(EnemyKind, f32, f32)]) -> Self {
+    /// Builds a view of `game`; enemy velocities come from `prev_x/prev_y`.
+    pub fn observe(game: &Game) -> Self {
         let bullets = game
             .enemy_bullets
             .iter()
@@ -246,32 +245,45 @@ impl View {
                 y: b.y,
                 vx: b.vx,
                 vy: b.vy,
+                r: b.radius,
             })
             .collect();
-        let enemies = game
+        let per_tick = 1.0 / FIXED_DT;
+        let mut enemies: Vec<SeenEnemy> = game
             .enemies
             .iter()
-            .map(|e| {
-                let (vx, vy) = estimate_velocity(e.kind, e.x, e.y, prev_enemies);
-                SeenEnemy {
-                    kind: e.kind,
-                    mover: Mover {
-                        x: e.x,
-                        y: e.y,
-                        vx,
-                        vy,
-                    },
-                }
+            .map(|e| SeenEnemy {
+                kind: Some(e.kind),
+                mover: Mover {
+                    x: e.x,
+                    y: e.y,
+                    vx: (e.x - e.prev_x) * per_tick,
+                    vy: (e.y - e.prev_y) * per_tick,
+                    r: e.radius,
+                },
             })
             .collect();
+        if let Some(b) = &game.boss {
+            enemies.push(SeenEnemy {
+                kind: None,
+                mover: Mover {
+                    x: b.x,
+                    y: b.y,
+                    vx: (b.x - b.prev_x) * per_tick,
+                    vy: (b.y - b.prev_y) * per_tick,
+                    r: b.radius,
+                },
+            });
+        }
         let pickups = game
             .pickups
             .iter()
             .map(|p| Mover {
                 x: p.x,
                 y: p.y,
-                vx: 0.0,
-                vy: enemies::PICKUP_FALL_SPEED,
+                vx: p.vx,
+                vy: p.vy,
+                r: p.kind.radius(),
             })
             .collect();
         Self {
@@ -281,30 +293,6 @@ impl View {
             enemies,
             pickups,
         }
-    }
-}
-
-/// Finite-difference velocity from the nearest same-kind enemy last tick,
-/// or zero for a brand-new enemy.
-fn estimate_velocity(
-    kind: EnemyKind,
-    x: f32,
-    y: f32,
-    prev: &[(EnemyKind, f32, f32)],
-) -> (f32, f32) {
-    let mut best: Option<(f32, f32, f32)> = None;
-    for &(k, px, py) in prev {
-        if k != kind {
-            continue;
-        }
-        let d2 = (x - px).powi(2) + (y - py).powi(2);
-        if d2 <= MATCH_RADIUS * MATCH_RADIUS && best.is_none_or(|(bd2, _, _)| d2 < bd2) {
-            best = Some((d2, px, py));
-        }
-    }
-    match best {
-        Some((_, px, py)) => ((x - px) / FIXED_DT, (y - py) / FIXED_DT),
-        None => (0.0, 0.0),
     }
 }
 
@@ -385,21 +373,14 @@ pub fn score_move(view: &View, dir: (i8, i8), goals: &Goals, look: &Lookahead) -
     let path = ship_path(view.player_x, view.player_y, dir, look);
     let seg_dt = look.horizon_s / look.samples as f32;
 
-    let bullet_r = player::PLAYER_RADIUS + enemies::BULLET_RADIUS + look.safety_margin;
-    let contact_r = player::PLAYER_RADIUS + enemies::RADIUS + look.safety_margin;
     let mut danger = 0.0;
     for b in &view.bullets {
-        danger += threat(&path, seg_dt, b, bullet_r, weights::BULLET_HIT, look);
+        let r = player::PLAYER_RADIUS + b.r + look.safety_margin;
+        danger += threat(&path, seg_dt, b, r, weights::BULLET_HIT, look);
     }
     for e in &view.enemies {
-        danger += threat(
-            &path,
-            seg_dt,
-            &e.mover,
-            contact_r,
-            weights::CONTACT_HIT,
-            look,
-        );
+        let r = player::PLAYER_RADIUS + e.mover.r + look.safety_margin;
+        danger += threat(&path, seg_dt, &e.mover, r, weights::CONTACT_HIT, look);
     }
 
     let aim = match goals.aim_x {
@@ -428,13 +409,14 @@ pub fn score_move(view: &View, dir: (i8, i8), goals: &Goals, look: &Lookahead) -
                 y: p.y * PICKUP_DY_SCALE,
                 vx: p.vx,
                 vy: p.vy * PICKUP_DY_SCALE,
+                r: p.r,
             };
             let scaled_path: Vec<(f32, f32)> = path
                 .iter()
                 .map(|&(x, y)| (x, y * PICKUP_DY_SCALE))
                 .collect();
             let (closest, _) = sweep(&scaled_path, seg_dt, &scaled, 0.0);
-            let reach = player::PLAYER_RADIUS + enemies::PICKUP_RADIUS;
+            let reach = player::PLAYER_RADIUS + p.r;
             -weights::PICKUP * (closest - reach).max(0.0)
         }
         None => 0.0,
@@ -553,13 +535,15 @@ fn threat(
 }
 
 /// How much the bot wants a given enemy as its target (higher = better).
-fn target_priority(kind: EnemyKind) -> f32 {
+fn target_priority(kind: Option<EnemyKind>) -> f32 {
     match kind {
-        EnemyKind::Boss => 300.0,
-        EnemyKind::Turret => 250.0,
-        EnemyKind::Weaver => 200.0,
-        EnemyKind::Diver => 150.0,
-        EnemyKind::Popcorn => 100.0,
+        None => 300.0,
+        Some(EnemyKind::Bulwark) => 280.0,
+        Some(EnemyKind::Bastion) => 250.0,
+        Some(EnemyKind::Loom) => 200.0,
+        Some(EnemyKind::Riser | EnemyKind::Skiff) => 180.0,
+        Some(EnemyKind::Lancer) => 150.0,
+        Some(EnemyKind::Mote) => 100.0,
     }
 }
 
@@ -595,67 +579,45 @@ impl SplitMix64 {
 /// What the bot does in the shop on a given tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShopGoal {
-    /// Buy the item in this slot (0..6, same order as `game::tick_shop`).
-    Buy(usize),
-    /// Move to the Leave slot (6) and press fire.
+    /// Buy this item.
+    Buy(Item),
+    /// Move to LAUNCH and confirm.
     Leave,
 }
 
-/// Shop slot layout, mirroring `game::mod::tick_shop`'s private
-/// `SHOP_ITEMS` (+ Leave). `render/hud.rs` mirrors the same order.
-pub const SHOP_SLOTS: usize = 7;
-pub const SHOP_LEAVE_SLOT: usize = 6;
-pub const SHOP_ITEMS: [shop::Item; 6] = [
-    shop::Item::Cannon,
-    shop::Item::SideShots,
-    shop::Item::RearShot,
-    shop::Item::Drone,
-    shop::Item::Repair,
-    shop::Item::ExtraLife,
-];
+/// The canonical item order (the shop's top-to-bottom list).
+pub const SHOP_ITEMS: [Item; 8] = Item::ALL;
 
 /// The bot's purchase policy, in priority order:
 ///
-/// 1. Final shop (level == `LAST_LEVEL`): leave -- that ends the run.
-/// 2. Next cannon tier, if affordable (damage is what clears levels).
-/// 3. Repair, while HP is at least 25 below max.
-/// 4. A drone (up to 2): extra fire plus a bullet shield.
-/// 5. Side shots (Weavers sway; side shots catch them).
-/// 6. An extra life.
-/// 7. Leave. (Rear shot is never bought -- nothing attacks from below.)
+/// 1. Final shop (sector == `LAST_LEVEL`): leave -- that ends the run.
+/// 2. Next cannon tier (damage is what clears sectors).
+/// 3. Repair while the hull is damaged.
+/// 4. A drone (up to 2).
+/// 5. Wing guns.
+/// 6. An extra ship.
+/// 7. Leave.
 ///
-/// Re-evaluated every tick from live state, so it simply walks down the
-/// list as cash runs out. Never sells.
+/// Prices and limits come from the sim (`Game::item_price`), re-read
+/// every press, so the bot walks down the list as credits run out.
+/// Never sells.
 pub fn shop_goal(game: &Game) -> ShopGoal {
-    if game.level >= LAST_LEVEL {
+    if game.sector as usize >= LAST_LEVEL {
         return ShopGoal::Leave;
     }
-    let cash = game.shop.cash;
-    let lo = &game.loadout;
-    if let Some(&price) = shop::CANNON_PRICES.get(lo.cannon_tier as usize - 1) {
-        if cash >= price {
-            return ShopGoal::Buy(0);
-        }
-    }
-    if game.player.hp <= player::MAX_HP - player::MAX_HP * shop::REPAIR_PERCENT
-        && cash >= shop::REPAIR_PRICE
-    {
-        return ShopGoal::Buy(4);
-    }
-    if lo.drones < shop::MAX_DRONES && cash >= shop::DRONE_PRICE {
-        return ShopGoal::Buy(3);
-    }
-    if !lo.has_side && cash >= shop::SIDE_SHOTS_PRICE {
-        return ShopGoal::Buy(1);
-    }
-    if cash >= shop::EXTRA_LIFE_PRICE {
-        return ShopGoal::Buy(5);
-    }
-    ShopGoal::Leave
+    let affordable = |item| game.item_price(item).is_ok_and(|p| p <= game.credits);
+    [
+        Item::MainCannon,
+        Item::Repair,
+        Item::Drone,
+        Item::WingGuns,
+        Item::ExtraShip,
+    ]
+    .into_iter()
+    .find(|&item| affordable(item))
+    .map_or(ShopGoal::Leave, ShopGoal::Buy)
 }
 
-/// The bot. Call [`Autopilot::input`] exactly once per simulation tick,
-/// right before `Game::tick`, and feed the result to that tick.
 #[derive(Debug, Clone)]
 pub struct Autopilot {
     skill: Skill,
@@ -663,7 +625,6 @@ pub struct Autopilot {
     rng: SplitMix64,
     /// Decided-but-not-yet-acted inputs (Playing only).
     latency: VecDeque<Input>,
-    prev_enemies: Vec<(EnemyKind, f32, f32)>,
     last_state: Option<GameState>,
     last_dir: usize,
     aim_noise: f32,
@@ -689,7 +650,6 @@ impl Autopilot {
             params,
             rng,
             latency: VecDeque::with_capacity(params.reaction_ticks + 1),
-            prev_enemies: Vec::new(),
             last_state: None,
             last_dir: 0,
             aim_noise: 0.0,
@@ -725,15 +685,15 @@ impl Autopilot {
             self.shop_pulses = 0;
             self.last_state = Some(game.state);
         }
-        let out = match game.state {
-            GameState::Menu => {
+        match game.state {
+            GameState::Title | GameState::SectorClear => {
                 let press = self.pulse();
                 Input {
-                    fire: press,
+                    confirm: press,
                     ..Input::default()
                 }
             }
-            GameState::Playing => {
+            GameState::Playing(_) | GameState::SectorIntro | GameState::Attract => {
                 let intent = self.playing_intent(game);
                 self.latency.push_back(intent);
                 let acted = if self.latency.len() > self.params.reaction_ticks {
@@ -748,9 +708,7 @@ impl Autopilot {
             }
             GameState::Shop => self.shop_input(game),
             GameState::Paused | GameState::GameOver | GameState::Victory => Input::default(),
-        };
-        self.prev_enemies = game.enemies.iter().map(|e| (e.kind, e.x, e.y)).collect();
-        out
+        }
     }
 
     /// Toggles and returns the button pulse (true = pressed this tick).
@@ -764,26 +722,28 @@ impl Autopilot {
             return Input::default();
         }
         self.shop_pulses += 1;
-        let target = if self.shop_pulses > SHOP_PULSE_LIMIT {
-            SHOP_LEAVE_SLOT
+        let goal = if self.shop_pulses > SHOP_PULSE_LIMIT {
+            ShopGoal::Leave
         } else {
-            match shop_goal(game) {
-                ShopGoal::Buy(slot) => slot,
-                ShopGoal::Leave => SHOP_LEAVE_SLOT,
-            }
+            shop_goal(game)
         };
-        let cursor = game.shop_cursor % SHOP_SLOTS;
+        let target = match goal {
+            ShopGoal::Buy(item) => Item::ALL.iter().position(|&i| i == item).unwrap_or(0) as u8,
+            ShopGoal::Leave => shop::LAUNCH,
+        };
+        let slots = shop::LAUNCH + 1;
+        let cursor = game.shop.as_ref().map_or(0, |s| s.cursor) % slots;
         if cursor == target {
             return Input {
-                fire: true,
+                confirm: true,
                 ..Input::default()
             };
         }
-        let right_steps = (target + SHOP_SLOTS - cursor) % SHOP_SLOTS;
-        let left_steps = (cursor + SHOP_SLOTS - target) % SHOP_SLOTS;
+        let down_steps = (target + slots - cursor) % slots;
+        let up_steps = (cursor + slots - target) % slots;
         Input {
-            right: right_steps <= left_steps,
-            left: right_steps > left_steps,
+            down: down_steps <= up_steps,
+            up: down_steps > up_steps,
             ..Input::default()
         }
     }
@@ -796,7 +756,7 @@ impl Autopilot {
             self.distracted = self.rng.next_f32() < self.params.distraction;
         }
 
-        let mut view = View::observe(game, &self.prev_enemies);
+        let mut view = View::observe(game);
         if self.distracted {
             let (px, py) = (view.player_x, view.player_y);
             view.bullets
@@ -840,7 +800,7 @@ impl Autopilot {
             up: dy < 0,
             down: dy > 0,
             fire: true,
-            pause: false,
+            ..Input::default()
         }
     }
 
@@ -898,7 +858,7 @@ fn nearest_pickup(view: &View) -> Option<Mover> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::enemies::Bullet;
+    use crate::game::{Bullet, BulletKind};
 
     fn run_inputs(seed: u64, skill: Skill, ticks: usize) -> Vec<Input> {
         let mut game = Game::with_seed(seed);
@@ -939,7 +899,7 @@ mod tests {
             let input = bot.input(&game);
             game.tick(&input, FIXED_DT);
         }
-        assert_eq!(game.state, GameState::Playing);
+        assert!(game.state.is_playing());
     }
 
     #[test]
@@ -954,6 +914,7 @@ mod tests {
             y: 640.0,
             vx: 0.0,
             vy: 180.0,
+            r: 3.0,
         });
         let look = Lookahead::from(&Skill::Expert.params());
         let goals = Goals::default();
@@ -977,6 +938,7 @@ mod tests {
                 y: 700.0,
                 vx: 2000.0,
                 vy: 0.0,
+                r: 3.0,
             }],
             ..View::default()
         };
@@ -1013,17 +975,16 @@ mod tests {
         // A wall of bullets aimed straight down the ship's column: the
         // expert bot must get out of the way without being hit.
         let mut game = Game::with_seed(3);
-        game.state = GameState::Playing;
+        game.state = GameState::Playing(crate::game::PlayPhase::Waves);
         let (x, y) = (game.player.x, game.player.y);
         for i in 0..4 {
-            game.enemy_bullets.push(Bullet {
+            game.enemy_bullets.push(Bullet::new(
+                BulletKind::Pellet,
                 x,
-                y: y - 150.0 - i as f32 * 25.0,
-                vx: 0.0,
-                vy: 160.0,
-                damage: 10,
-                variant: 0,
-            });
+                y - 150.0 - i as f32 * 25.0,
+                0.0,
+                160.0,
+            ));
         }
         let mut bot = Autopilot::new(3, Skill::Expert);
         let hp = game.player.hp;
@@ -1038,18 +999,18 @@ mod tests {
     }
 
     #[test]
-    fn shop_policy_buys_cannon_then_side_shots_then_leaves() {
+    fn shop_policy_buys_cannon_then_drone_then_leaves() {
         let mut game = Game::with_seed(5);
         game.state = GameState::Shop;
-        game.shop.cash = 720;
+        game.credits = 1100;
         let mut bot = Autopilot::new(5, Skill::Average);
         let mut bought = Vec::new();
-        for _ in 0..200 {
+        for _ in 0..300 {
             let input = bot.input(&game);
-            assert!(!input.up && !input.down, "the bot must never sell");
+            assert!(!input.back, "the bot must never sell");
             game.tick(&input, FIXED_DT);
             for e in game.events.drain(..) {
-                if let crate::events::GameEvent::ShopItemBought { item } = e {
+                if let crate::events::GameEvent::ShopItemBought { item, .. } = e {
                     bought.push(item);
                 }
             }
@@ -1057,37 +1018,31 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(bought, vec![shop::Item::Cannon, shop::Item::SideShots]);
-        assert_eq!(game.state, GameState::Playing);
-        assert_eq!(game.level, 2);
-        assert_eq!(game.shop.cash, 20);
+        assert_eq!(bought, vec![Item::MainCannon, Item::Drone]);
+        assert!(game.state.is_playing());
+        assert_eq!(game.sector, 2);
+        assert_eq!(game.credits, 100);
     }
 
     #[test]
     fn final_shop_leaves_straight_away_for_victory() {
         let mut game = Game::with_seed(5);
         game.state = GameState::Shop;
-        game.level = LAST_LEVEL;
-        game.shop.cash = 5000;
+        game.sector = LAST_LEVEL as u8;
+        game.credits = 5000;
         let mut bot = Autopilot::new(5, Skill::Expert);
         for _ in 0..60 {
             let input = bot.input(&game);
             game.tick(&input, FIXED_DT);
         }
         assert_eq!(game.state, GameState::Victory);
-        assert_eq!(game.shop.cash, 5000);
+        assert_eq!(game.credits, 5000);
     }
 
     #[test]
     fn last_level_matches_level_data() {
-        let _ = crate::levels::level(LAST_LEVEL);
-        let past_the_end =
-            std::panic::catch_unwind(|| crate::levels::level(LAST_LEVEL + 1)).is_err();
-        assert!(
-            past_the_end,
-            "levels.rs has a level {} now -- bump playtest::autopilot::LAST_LEVEL",
-            LAST_LEVEL + 1
-        );
+        assert!(crate::levels::level(LAST_LEVEL).is_some());
+        assert!(crate::levels::level(LAST_LEVEL + 1).is_none());
     }
 
     #[test]

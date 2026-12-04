@@ -1,503 +1,288 @@
-//! Shop economy: pure logic, no UI/window types -- `render::hud` reads
-//! this state to draw the shop screen; buying/selling must be fully
-//! unit-testable headless (spec).
-//!
-//! Owner: Wave 4 `shop` task. `game/mod.rs`'s Shop-state handling and
-//! Wave 4's `shop-wiring` task (`render/hud.rs`) both depend on this
-//! shape.
+//! The shop between sectors (§6.4): items, prices, buy and sell, and the
+//! `ShopView` render reads.
 
-use super::weapons::Loadout;
+use super::Game;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
-    Cannon,
-    SideShots,
-    RearShot,
+    MainCannon,
+    WingGuns,
+    TailGun,
     Drone,
+    Magnet,
+    Capacitor,
     Repair,
-    ExtraLife,
+    ExtraShip,
 }
+
+impl Item {
+    /// Display order, top to bottom (LAUNCH follows).
+    pub const ALL: [Item; 8] = [
+        Item::MainCannon,
+        Item::WingGuns,
+        Item::TailGun,
+        Item::Drone,
+        Item::Magnet,
+        Item::Capacitor,
+        Item::Repair,
+        Item::ExtraShip,
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FailReason {
+    Funds,
+    MaxLevel,
+    FullHull,
+    VisitLimit,
+    MaxLives,
+}
+
+pub const CANNON_PRICES: [u32; 3] = [600, 900, 1400];
+pub const WING_PRICES: [u32; 2] = [450, 650];
+pub const TAIL_PRICES: [u32; 2] = [300, 450];
+pub const DRONE_PRICES: [u32; 2] = [400, 550];
+pub const MAGNET_PRICES: [u32; 2] = [150, 300];
+pub const CAPACITOR_PRICES: [u32; 2] = [500, 800];
+pub const REPAIR_PRICE: u32 = 120;
+pub const EXTRA_SHIP_PRICES: [u32; 2] = [900, 1300];
+pub const MAX_LIVES: u8 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShopError {
-    InsufficientFunds,
-    MaxTier,
-    AlreadyOwned,
-    NotOwned,
-    MaxDrones,
+pub struct ItemView {
+    pub item: Item,
+    /// Owned level (cannon: tier 1–4; repair: hull; extra ship: lives).
+    pub level: u8,
+    pub max_level: u8,
+    /// Price of the next level; `None` at max.
+    pub price: Option<u32>,
+    pub affordable: bool,
+    pub owned: bool,
+    /// Refund for selling one level; 0 when it can't be sold.
+    pub sell_value: u32,
 }
 
-/// Cannon upgrade price depends on the tier being upgraded FROM (index
-/// `tier - 1`): tier 1->2 costs `CANNON_PRICES[0]`, etc.
-pub const CANNON_PRICES: [u32; 3] = [300, 600, 1000];
-pub const SIDE_SHOTS_PRICE: u32 = 400;
-pub const REAR_SHOT_PRICE: u32 = 250;
-pub const DRONE_PRICE: u32 = 500;
-pub const REPAIR_PRICE: u32 = 150;
-pub const REPAIR_PERCENT: f32 = 0.25;
-pub const EXTRA_LIFE_PRICE: u32 = 900;
-pub const MAX_DRONES: u8 = 2;
-
-#[derive(Debug, Clone, Default)]
-pub struct Shop {
-    pub cash: u32,
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShopView {
+    pub items: Vec<ItemView>,
+    /// 0..8 = items, 8 = LAUNCH.
+    pub cursor: u8,
+    /// 0..1 progress of a sell hold.
+    pub sell_hold: f32,
+    pub lockout_ticks: u16,
 }
 
-/// Price to upgrade the cannon from its current tier, or `None` if
-/// already at the max tier (4).
-fn cannon_price(tier: u8) -> Option<u32> {
-    CANNON_PRICES.get(tier as usize - 1).copied()
-}
+/// Cursor index of LAUNCH.
+pub const LAUNCH: u8 = Item::ALL.len() as u8;
 
-/// Buys `item`, mutating `loadout`/`lives`/`player_hp` and `shop.cash` on
-/// success.
-#[allow(clippy::too_many_arguments)]
-pub fn buy(
-    shop: &mut Shop,
-    loadout: &mut Loadout,
-    lives: &mut u32,
-    player_hp: &mut f32,
-    max_hp: f32,
-    item: Item,
-) -> Result<(), ShopError> {
-    let price = match item {
-        Item::Cannon => cannon_price(loadout.cannon_tier).ok_or(ShopError::MaxTier)?,
-        Item::SideShots => {
-            if loadout.has_side {
-                return Err(ShopError::AlreadyOwned);
-            }
-            SIDE_SHOTS_PRICE
+impl Game {
+    /// `(level, max_level)` of an item for the current run.
+    pub fn item_level(&self, item: Item) -> (u8, u8) {
+        let l = &self.loadout;
+        match item {
+            Item::MainCannon => (l.cannon_tier, 4),
+            Item::WingGuns => (l.wing_lv, 2),
+            Item::TailGun => (l.tail_lv, 2),
+            Item::Drone => (l.drones_owned, 2),
+            Item::Magnet => (l.magnet_lv, 2),
+            Item::Capacitor => (l.capacitor_lv, 2),
+            Item::Repair => (self.player.hull, self.player.max_hull),
+            Item::ExtraShip => (self.lives, MAX_LIVES),
         }
-        Item::RearShot => {
-            if loadout.has_rear {
-                return Err(ShopError::AlreadyOwned);
-            }
-            REAR_SHOT_PRICE
-        }
-        Item::Drone => {
-            if loadout.drones >= MAX_DRONES {
-                return Err(ShopError::MaxDrones);
-            }
-            DRONE_PRICE
-        }
-        Item::Repair => REPAIR_PRICE,
-        Item::ExtraLife => EXTRA_LIFE_PRICE,
-    };
-    if shop.cash < price {
-        return Err(ShopError::InsufficientFunds);
     }
-    shop.cash -= price;
-    match item {
-        Item::Cannon => loadout.cannon_tier += 1,
-        Item::SideShots => loadout.has_side = true,
-        Item::RearShot => loadout.has_rear = true,
-        Item::Drone => loadout.drones += 1,
-        Item::Repair => *player_hp = (*player_hp + max_hp * REPAIR_PERCENT).min(max_hp),
-        Item::ExtraLife => *lives += 1,
+
+    /// Price of the next level of `item`, or why it can't be bought
+    /// (funds are not checked here).
+    pub fn item_price(&self, item: Item) -> Result<u32, FailReason> {
+        let (level, max) = self.item_level(item);
+        let table = |prices: &[u32], owned: u8| {
+            prices
+                .get(owned as usize)
+                .copied()
+                .ok_or(FailReason::MaxLevel)
+        };
+        let l = &self.loadout;
+        match item {
+            Item::MainCannon => table(&CANNON_PRICES, l.cannon_tier - 1),
+            Item::WingGuns => table(&WING_PRICES, l.wing_lv),
+            Item::TailGun => table(&TAIL_PRICES, l.tail_lv),
+            Item::Drone => table(&DRONE_PRICES, l.drones_owned),
+            Item::Magnet => table(&MAGNET_PRICES, l.magnet_lv),
+            Item::Capacitor => table(&CAPACITOR_PRICES, l.capacitor_lv),
+            Item::Repair if level >= max => Err(FailReason::FullHull),
+            Item::Repair => Ok(REPAIR_PRICE),
+            Item::ExtraShip if level >= max => Err(FailReason::MaxLives),
+            Item::ExtraShip if self.shop_state.ship_bought_this_visit => {
+                Err(FailReason::VisitLimit)
+            }
+            Item::ExtraShip => Ok(EXTRA_SHIP_PRICES
+                [(self.shop_state.ships_bought as usize).min(EXTRA_SHIP_PRICES.len() - 1)]),
+        }
     }
-    Ok(())
+
+    /// Refund for selling one level of `item` (50% of what that level
+    /// cost, rounded down), or `None` if it can't be sold.
+    pub fn item_refund(&self, item: Item) -> Option<u32> {
+        let l = &self.loadout;
+        let half = |prices: &[u32], owned: u8| (owned > 0).then(|| prices[owned as usize - 1] / 2);
+        match item {
+            Item::MainCannon => half(&CANNON_PRICES, l.cannon_tier - 1),
+            Item::WingGuns => half(&WING_PRICES, l.wing_lv),
+            Item::TailGun => half(&TAIL_PRICES, l.tail_lv),
+            Item::Drone => half(&DRONE_PRICES, l.drones_owned),
+            Item::Magnet => half(&MAGNET_PRICES, l.magnet_lv),
+            Item::Capacitor => half(&CAPACITOR_PRICES, l.capacitor_lv),
+            Item::Repair | Item::ExtraShip => None,
+        }
+    }
+
+    /// Buys one level of `item`, emitting `ShopItemBought` or
+    /// `ShopPurchaseFailed`.
+    pub fn shop_buy(&mut self, item: Item) -> Result<(), FailReason> {
+        use crate::events::GameEvent;
+        let result = self.item_price(item).and_then(|price| {
+            if self.credits < price {
+                Err(FailReason::Funds)
+            } else {
+                Ok(price)
+            }
+        });
+        let price = match result {
+            Ok(p) => p,
+            Err(reason) => {
+                self.events
+                    .push(GameEvent::ShopPurchaseFailed { item, reason });
+                return Err(reason);
+            }
+        };
+        self.credits -= price;
+        let l = &mut self.loadout;
+        match item {
+            Item::MainCannon => l.cannon_tier += 1,
+            Item::WingGuns => l.wing_lv += 1,
+            Item::TailGun => l.tail_lv += 1,
+            Item::Drone => l.drones_owned += 1,
+            Item::Magnet => l.magnet_lv += 1,
+            Item::Capacitor => l.capacitor_lv += 1,
+            Item::Repair => self.player.repair(),
+            Item::ExtraShip => {
+                self.lives += 1;
+                self.shop_state.ships_bought += 1;
+                self.shop_state.ship_bought_this_visit = true;
+            }
+        }
+        self.sync_loadout();
+        let level = self.item_level(item).0;
+        self.events
+            .push(GameEvent::ShopItemBought { item, level, price });
+        Ok(())
+    }
+
+    /// Sells one level of `item`. Returns the refund.
+    pub fn shop_sell(&mut self, item: Item) -> Option<u32> {
+        let refund = self.item_refund(item)?;
+        let level = self.item_level(item).0;
+        let l = &mut self.loadout;
+        match item {
+            Item::MainCannon => l.cannon_tier -= 1,
+            Item::WingGuns => l.wing_lv -= 1,
+            Item::TailGun => l.tail_lv -= 1,
+            Item::Drone => l.drones_owned -= 1,
+            Item::Magnet => l.magnet_lv -= 1,
+            Item::Capacitor => l.capacitor_lv -= 1,
+            Item::Repair | Item::ExtraShip => return None,
+        }
+        self.credits += refund;
+        self.sync_loadout();
+        self.events.push(crate::events::GameEvent::ShopItemSold {
+            item,
+            level,
+            refund,
+        });
+        Some(refund)
+    }
+
+    /// The live shop listing.
+    pub fn shop_items(&self) -> Vec<ItemView> {
+        Item::ALL
+            .iter()
+            .map(|&item| {
+                let (level, max_level) = self.item_level(item);
+                let price = self.item_price(item).ok();
+                let sell_value = self.item_refund(item).unwrap_or(0);
+                ItemView {
+                    item,
+                    level,
+                    max_level,
+                    price,
+                    affordable: price.is_some_and(|p| p <= self.credits),
+                    owned: sell_value > 0,
+                    sell_value,
+                }
+            })
+            .collect()
+    }
 }
 
-/// Sells `item` back at half its price into `shop.cash` (spec). `Repair`
-/// and `ExtraLife` are consumed instantly rather than owned, so they can
-/// never be sold back -- always `NotOwned`.
-pub fn sell(shop: &mut Shop, loadout: &mut Loadout, item: Item) -> Result<(), ShopError> {
-    let price = match item {
-        Item::Cannon => {
-            if loadout.cannon_tier <= 1 {
-                return Err(ShopError::NotOwned);
-            }
-            cannon_price(loadout.cannon_tier - 1).expect("tier - 1 is always a valid index")
-        }
-        Item::SideShots => {
-            if !loadout.has_side {
-                return Err(ShopError::NotOwned);
-            }
-            SIDE_SHOTS_PRICE
-        }
-        Item::RearShot => {
-            if !loadout.has_rear {
-                return Err(ShopError::NotOwned);
-            }
-            REAR_SHOT_PRICE
-        }
-        Item::Drone => {
-            if loadout.drones == 0 {
-                return Err(ShopError::NotOwned);
-            }
-            DRONE_PRICE
-        }
-        Item::Repair | Item::ExtraLife => return Err(ShopError::NotOwned),
-    };
-    shop.cash += price / 2;
-    match item {
-        Item::Cannon => loadout.cannon_tier -= 1,
-        Item::SideShots => loadout.has_side = false,
-        Item::RearShot => loadout.has_rear = false,
-        Item::Drone => loadout.drones -= 1,
-        Item::Repair | Item::ExtraLife => unreachable!(),
-    }
-    Ok(())
+/// Per-visit and per-run shop bookkeeping.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ShopState {
+    pub ships_bought: u8,
+    pub ship_bought_this_visit: bool,
+    pub lockout: u16,
+    pub sell_hold: u16,
+    pub sell_armed: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn full_loadout(cash: u32) -> (Shop, Loadout, u32, f32, f32) {
-        (Shop { cash }, Loadout::default(), 3, 100.0, 100.0)
+    fn game(credits: u32) -> Game {
+        let mut g = Game::with_seed(1);
+        g.credits = credits;
+        g
     }
 
     #[test]
-    fn buy_cannon_success_and_price_progression() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(300);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Cannon
-            ),
-            Ok(())
-        );
-        assert_eq!(loadout.cannon_tier, 2);
-        assert_eq!(shop.cash, 0);
+    fn cannon_prices_progress_and_cap_at_t4() {
+        let mut g = game(10_000);
+        for (tier, price) in [(2, 600), (3, 900), (4, 1400)] {
+            g.shop_buy(Item::MainCannon).unwrap();
+            assert_eq!(g.loadout.cannon_tier, tier);
+            assert_eq!(g.item_refund(Item::MainCannon), Some(price / 2));
+        }
+        assert_eq!(g.shop_buy(Item::MainCannon), Err(FailReason::MaxLevel));
+        assert_eq!(g.credits, 10_000 - 2900);
     }
 
     #[test]
-    fn buy_cannon_insufficient_funds() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(299);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Cannon
-            ),
-            Err(ShopError::InsufficientFunds)
-        );
-        assert_eq!(loadout.cannon_tier, 1);
-        assert_eq!(shop.cash, 299);
+    fn insufficient_funds_fails_and_costs_nothing() {
+        let mut g = game(100);
+        assert_eq!(g.shop_buy(Item::Drone), Err(FailReason::Funds));
+        assert_eq!(g.credits, 100);
+        assert_eq!(g.loadout.drones_owned, 0);
     }
 
     #[test]
-    fn buy_cannon_max_tier() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(u32::MAX);
-        loadout.cannon_tier = 4;
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Cannon
-            ),
-            Err(ShopError::MaxTier)
-        );
-        assert_eq!(loadout.cannon_tier, 4);
+    fn sell_refunds_half_and_cannon_never_below_t1() {
+        let mut g = game(1000);
+        assert_eq!(g.shop_sell(Item::MainCannon), None);
+        g.shop_buy(Item::WingGuns).unwrap();
+        assert_eq!(g.shop_sell(Item::WingGuns), Some(225));
+        assert_eq!(g.credits, 1000 - 450 + 225);
+        assert_eq!(g.shop_sell(Item::Repair), None);
+        assert_eq!(g.shop_sell(Item::ExtraShip), None);
     }
 
     #[test]
-    fn buy_side_shots_success_and_already_owned() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(SIDE_SHOTS_PRICE);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::SideShots
-            ),
-            Ok(())
-        );
-        assert!(loadout.has_side);
-        assert_eq!(shop.cash, 0);
-        shop.cash = SIDE_SHOTS_PRICE;
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::SideShots
-            ),
-            Err(ShopError::AlreadyOwned)
-        );
-    }
-
-    #[test]
-    fn buy_side_shots_insufficient_funds() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(SIDE_SHOTS_PRICE - 1);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::SideShots
-            ),
-            Err(ShopError::InsufficientFunds)
-        );
-        assert!(!loadout.has_side);
-    }
-
-    #[test]
-    fn buy_rear_shot_success_and_already_owned() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(REAR_SHOT_PRICE);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::RearShot
-            ),
-            Ok(())
-        );
-        assert!(loadout.has_rear);
-        shop.cash = REAR_SHOT_PRICE;
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::RearShot
-            ),
-            Err(ShopError::AlreadyOwned)
-        );
-    }
-
-    #[test]
-    fn buy_rear_shot_insufficient_funds() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(REAR_SHOT_PRICE - 1);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::RearShot
-            ),
-            Err(ShopError::InsufficientFunds)
-        );
-        assert!(!loadout.has_rear);
-    }
-
-    #[test]
-    fn buy_drone_success_and_max_drones() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(DRONE_PRICE * 2);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Drone
-            ),
-            Ok(())
-        );
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Drone
-            ),
-            Ok(())
-        );
-        assert_eq!(loadout.drones, MAX_DRONES);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Drone
-            ),
-            Err(ShopError::MaxDrones)
-        );
-    }
-
-    #[test]
-    fn buy_drone_insufficient_funds() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(DRONE_PRICE - 1);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Drone
-            ),
-            Err(ShopError::InsufficientFunds)
-        );
-        assert_eq!(loadout.drones, 0);
-    }
-
-    #[test]
-    fn buy_repair_heals_and_caps_at_max_hp() {
-        let (mut shop, mut loadout, mut lives, _, max_hp) = full_loadout(REPAIR_PRICE);
-        let mut hp = 90.0;
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Repair
-            ),
-            Ok(())
-        );
-        // 90 + 25% of 100 = 115, capped at 100.
-        assert_eq!(hp, 100.0);
-        assert_eq!(shop.cash, 0);
-    }
-
-    #[test]
-    fn buy_repair_insufficient_funds() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(REPAIR_PRICE - 1);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::Repair
-            ),
-            Err(ShopError::InsufficientFunds)
-        );
-        assert_eq!(hp, 100.0);
-    }
-
-    #[test]
-    fn buy_extra_life_success() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(EXTRA_LIFE_PRICE);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::ExtraLife
-            ),
-            Ok(())
-        );
-        assert_eq!(lives, 4);
-        assert_eq!(shop.cash, 0);
-    }
-
-    #[test]
-    fn buy_extra_life_insufficient_funds() {
-        let (mut shop, mut loadout, mut lives, mut hp, max_hp) = full_loadout(EXTRA_LIFE_PRICE - 1);
-        assert_eq!(
-            buy(
-                &mut shop,
-                &mut loadout,
-                &mut lives,
-                &mut hp,
-                max_hp,
-                Item::ExtraLife
-            ),
-            Err(ShopError::InsufficientFunds)
-        );
-        assert_eq!(lives, 3);
-    }
-
-    #[test]
-    fn sell_cannon_success_and_not_owned_at_tier_one() {
-        let mut shop = Shop { cash: 0 };
-        let mut loadout = Loadout {
-            cannon_tier: 2,
-            ..Loadout::default()
-        };
-        assert_eq!(sell(&mut shop, &mut loadout, Item::Cannon), Ok(()));
-        assert_eq!(loadout.cannon_tier, 1);
-        assert_eq!(shop.cash, CANNON_PRICES[0] / 2);
-        assert_eq!(
-            sell(&mut shop, &mut loadout, Item::Cannon),
-            Err(ShopError::NotOwned)
-        );
-    }
-
-    #[test]
-    fn sell_side_shots_success_and_not_owned() {
-        let mut shop = Shop { cash: 0 };
-        let mut loadout = Loadout {
-            has_side: true,
-            ..Loadout::default()
-        };
-        assert_eq!(sell(&mut shop, &mut loadout, Item::SideShots), Ok(()));
-        assert!(!loadout.has_side);
-        assert_eq!(shop.cash, SIDE_SHOTS_PRICE / 2);
-        assert_eq!(
-            sell(&mut shop, &mut loadout, Item::SideShots),
-            Err(ShopError::NotOwned)
-        );
-    }
-
-    #[test]
-    fn sell_rear_shot_success_and_not_owned() {
-        let mut shop = Shop { cash: 0 };
-        let mut loadout = Loadout {
-            has_rear: true,
-            ..Loadout::default()
-        };
-        assert_eq!(sell(&mut shop, &mut loadout, Item::RearShot), Ok(()));
-        assert!(!loadout.has_rear);
-        assert_eq!(shop.cash, REAR_SHOT_PRICE / 2);
-        assert_eq!(
-            sell(&mut shop, &mut loadout, Item::RearShot),
-            Err(ShopError::NotOwned)
-        );
-    }
-
-    #[test]
-    fn sell_drone_success_and_not_owned() {
-        let mut shop = Shop { cash: 0 };
-        let mut loadout = Loadout {
-            drones: 1,
-            ..Loadout::default()
-        };
-        assert_eq!(sell(&mut shop, &mut loadout, Item::Drone), Ok(()));
-        assert_eq!(loadout.drones, 0);
-        assert_eq!(shop.cash, DRONE_PRICE / 2);
-        assert_eq!(
-            sell(&mut shop, &mut loadout, Item::Drone),
-            Err(ShopError::NotOwned)
-        );
-    }
-
-    #[test]
-    fn sell_repair_and_extra_life_are_never_owned() {
-        let mut shop = Shop { cash: 0 };
-        let mut loadout = Loadout::default();
-        assert_eq!(
-            sell(&mut shop, &mut loadout, Item::Repair),
-            Err(ShopError::NotOwned)
-        );
-        assert_eq!(
-            sell(&mut shop, &mut loadout, Item::ExtraLife),
-            Err(ShopError::NotOwned)
-        );
+    fn one_extra_ship_per_visit_and_max_lives() {
+        let mut g = game(10_000);
+        g.shop_buy(Item::ExtraShip).unwrap();
+        assert_eq!(g.shop_buy(Item::ExtraShip), Err(FailReason::VisitLimit));
+        g.shop_state.ship_bought_this_visit = false;
+        assert_eq!(g.item_price(Item::ExtraShip), Ok(1300));
+        g.lives = MAX_LIVES;
+        assert_eq!(g.shop_buy(Item::ExtraShip), Err(FailReason::MaxLives));
     }
 }
