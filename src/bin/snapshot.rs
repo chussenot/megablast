@@ -173,18 +173,15 @@ fn num<T: std::str::FromStr>(s: &str, name: &str) -> Result<T, String> {
 struct Frames {
     renderer: Renderer,
     target: OffscreenTarget,
-    events: Vec<GameEvent>,
+    /// This frame's sim events, stamped with `Game.world_ticks`.
+    events: Vec<(u64, GameEvent)>,
     ticks_in_frame: u32,
-    /// World ticks the v1 sim has played (v1 has no counter of its own).
-    world_ticks: u64,
     prev: PrevFrame,
 }
 
 impl Frames {
     fn scene(&self, director: &Director) -> SceneView {
-        let mut scene = SceneView::from_game(&director.game);
-        scene.world_ticks = self.world_ticks;
-        scene
+        SceneView::from_game(&director.game)
     }
 
     /// One simulation tick; ends a display frame every `per_frame` ticks.
@@ -192,12 +189,13 @@ impl Frames {
         if self.ticks_in_frame == 0 {
             self.prev = PrevFrame::of(&self.scene(director));
         }
-        self.events.extend(director.step());
-        self.world_ticks = director.game.world_ticks;
+        let events = director.step();
+        let stamp = director.game.world_ticks;
+        self.events.extend(events.into_iter().map(|e| (stamp, e)));
         self.ticks_in_frame += 1;
         if self.ticks_in_frame >= per_frame {
             let scene = self.scene(director);
-            let events = SceneView::events_from_game(&self.events, self.world_ticks);
+            let events = SceneView::events_from_game(&self.events);
             let input = self.input(&scene, &events, per_frame);
             self.renderer.advance(&input);
             self.end_frame();
@@ -228,7 +226,7 @@ impl Frames {
     /// Ends the current frame here by drawing it, and writes the PNG.
     fn capture(&mut self, director: &Director, path: &Path) -> Result<(), String> {
         let scene = self.scene(director);
-        let events = SceneView::events_from_game(&self.events, self.world_ticks);
+        let events = SceneView::events_from_game(&self.events);
         let input = self.input(&scene, &events, self.ticks_in_frame.max(1));
         self.renderer
             .render_to_view(&self.target.frame_target(), &input);
@@ -344,7 +342,6 @@ fn run(a: Args) -> Result<(), String> {
         target,
         events: Vec::new(),
         ticks_in_frame: 0,
-        world_ticks: 0,
         prev: PrevFrame::default(),
     };
 

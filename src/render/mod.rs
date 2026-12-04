@@ -41,7 +41,7 @@ use crate::events::GameEvent;
 use crate::game::Game;
 use frame::{build_frame, FrameData, FrameInput, FrameState, PrevFrame};
 use layers::{Layer, TOTAL_BUDGET};
-use scene::{EffectsLevel, SceneView, V1Clock};
+use scene::{EffectsLevel, SceneView};
 use shapes::Instance;
 use text::{Align, ShapeCache, TextLayer};
 
@@ -88,26 +88,9 @@ pub fn shader_source() -> String {
     palette::wgsl_prelude() + SHADER_BODY
 }
 
-/// v1 interpolation state kept for `main.rs`'s current call shape.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RenderState {
-    pub player_x: f32,
-    pub player_y: f32,
-    pub scroll_y: f32,
-}
-
-impl From<&Game> for RenderState {
-    fn from(game: &Game) -> Self {
-        Self {
-            player_x: game.player.x,
-            player_y: game.player.y,
-            scroll_y: game.scroll_y,
-        }
-    }
-}
-
-/// Kept for the v1 call shape; the clear now comes from the scene.
-pub const CLEAR_COLOR: wgpu::Color = wgpu::Color::BLACK;
+/// The previous tick's scroll and clock, as `main.rs` captures it before
+/// each tick (`RenderState::from(&game)`).
+pub type RenderState = PrevFrame;
 
 /// Where one frame is drawn: any texture view in [`Renderer::format`].
 #[derive(Debug, Clone, Copy)]
@@ -161,9 +144,8 @@ pub struct Renderer {
     state: FrameState,
     effects: EffectsLevel,
     last_stats: FrameStats,
-    // v1 adapter state (deleted with the v1 call shape).
-    v1_clock: V1Clock,
-    v1_last: Option<Instant>,
+    /// When `render` last ran, for the UI clock.
+    last_render: Option<Instant>,
 }
 
 impl Renderer {
@@ -372,8 +354,7 @@ impl Renderer {
             state: FrameState::default(),
             effects: EffectsLevel::from_env(),
             last_stats: FrameStats::default(),
-            v1_clock: V1Clock,
-            v1_last: None,
+            last_render: None,
         }
     }
 
@@ -422,40 +403,32 @@ impl Renderer {
         self.state.advance(input);
     }
 
-    /// The v1 call shape `main.rs` uses today: adapts the v1 `Game`
-    /// through `SceneView::from_game`, then draws and presents.
+    /// `main.rs`'s call: adapts the sim through `SceneView::from_game`,
+    /// then draws and presents. `frame_events` are stamped with
+    /// `Game.world_ticks` (§14.2 #1).
     pub fn render(
         &mut self,
-        _clear_color: wgpu::Color,
         prev: &RenderState,
         current: &Game,
         alpha: f32,
-        frame_events: &[GameEvent],
+        frame_events: &[(u64, GameEvent)],
     ) {
         let now = Instant::now();
         let dt = self
-            .v1_last
+            .last_render
             .map(|t| now.duration_since(t).as_secs_f32())
             .unwrap_or(0.0);
-        self.v1_last = Some(now);
-        let prev_ticks = self.v1_clock.advance(current, 0.0);
-        let ticks = self.v1_clock.advance(current, dt);
-        let mut scene = SceneView::from_game(current);
-        scene.world_ticks = ticks;
-        scene.player.prev_x = prev.player_x;
-        scene.player.prev_y = prev.player_y;
-        let events = SceneView::events_from_game(frame_events, ticks);
+        self.last_render = Some(now);
+        let scene = SceneView::from_game(current);
+        let events = SceneView::events_from_game(frame_events);
         let input = FrameInput {
             scene: &scene,
-            prev: PrevFrame {
-                scroll_y: prev.scroll_y,
-                bg_scroll_y: prev.scroll_y,
-                world_ticks: prev_ticks,
-            },
-            alpha,
+            prev: *prev,
+            // Hitstop freezes the world: draw the current tick (CONTRACT.md).
+            alpha: if scene.hitstop > 0 { 1.0 } else { alpha },
             ui_dt: dt,
             events: &events,
-            effects: self.effects,
+            effects: SceneView::effects_of(current, self.effects),
         };
         self.render_frame(&input);
     }

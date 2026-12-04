@@ -30,7 +30,7 @@ use megablast::audio::Audio;
 use megablast::events;
 use megablast::game::{Game, Input};
 use megablast::playtest::{Autopilot, Skill};
-use megablast::render::{RenderState, Renderer, CLEAR_COLOR};
+use megablast::render::{RenderState, Renderer};
 use megablast::{FIXED_DT, TICKS_PER_SECOND};
 
 const LOGICAL_WIDTH: u32 = 600;
@@ -321,14 +321,11 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 self.stats.frames += 1;
                 if let Some(renderer) = &mut self.renderer {
-                    let frame_events: Vec<_> =
-                        self.frame_events.iter().map(|(_, e)| e.clone()).collect();
                     renderer.render(
-                        CLEAR_COLOR,
                         &self.render_prev,
                         &self.game,
                         self.render_alpha,
-                        &frame_events,
+                        &self.frame_events,
                     );
                 }
                 self.frame_events.clear();

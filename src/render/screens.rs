@@ -195,14 +195,18 @@ fn title(ctx: &Ctx, ui: &mut Ui) {
     if let Some(m) = &s.menu {
         menu(ctx, ui, m, 470.0);
     }
-    ui.text(TextItem::new(TextLayer::Hud, "HI", TextStyle::Label, 236.0, 602.0).color(UI_DIM));
+    // The HI line sits under the last menu row (the sim's title menu has
+    // 3 or 4 rows depending on VOLUME).
+    let rows = s.menu.as_ref().map_or(3, |m| m.items.len().max(1));
+    let hi_y = 470.0 + 18.0 + (rows - 1) as f32 * 44.0 + 26.0;
+    ui.text(TextItem::new(TextLayer::Hud, "HI", TextStyle::Label, 236.0, hi_y + 2.0).color(UI_DIM));
     ui.text(
         TextItem::new(
             TextLayer::Hud,
             format!("{:09}", s.high_score.min(999_999_999)),
             TextStyle::NumS,
             256.0,
-            600.0,
+            hi_y,
         )
         .color(UI_DIM),
     );

@@ -9,8 +9,9 @@
 //! `Default`; the dependent visual is then simply skipped. Hand-built
 //! scenes (`super::scenes`) fill every field directly.
 
-use crate::events::GameEvent as V1Event;
-use crate::game::{Game, GameState as V1State};
+use crate::events as ev;
+use crate::game::{self as g, Game};
+use crate::levels as lv;
 
 /// Top-level state (GD §12), flattened: the Playing sub-states the
 /// renderer cares about are their own variants.
@@ -667,73 +668,609 @@ pub enum SceneEvent {
 }
 
 impl SceneView {
-    /// Minimal mapping of the frozen sim contract (merge shim; the full
-    /// field-by-field copy follows).
+    /// Copies the sim's §14 state field by field. Every `SceneView` field
+    /// has a sim source; the sim fields render does not read are listed in
+    /// docs/RENDER.md ("from_game").
     pub fn from_game(game: &Game) -> Self {
         let p = &game.player;
+        let telegraph = |t: &Option<g::Telegraph>| t.as_ref().map(telegraph);
         Self {
             state: view_state(game.state),
+            state_ticks: game.state_ticks,
+            world_ticks: game.world_ticks,
             sector: game.sector,
             sector_name: game.sector_name.into(),
             scroll_y: game.scroll_y,
+            scroll_speed: game.scroll_speed,
             bg_scroll_y: game.bg_scroll_y,
-            score: game.score as u64,
+            hitstop: game.hitstop,
+            score: game.score.into(),
+            high_score: game.high_score.into(),
             credits: game.credits,
             lives: game.lives,
-            world_ticks: game.world_ticks,
+            hint: game.hint.map(|(h, t)| (hint(h), t)),
+            collect_line_y: game.collect_line_y,
+            edge_warnings: game
+                .edge_warnings
+                .iter()
+                .map(|w| EdgeWarning {
+                    edge: edge(w.edge),
+                    offset: w.offset,
+                    ticks_left: w.ticks_left.into(),
+                    duration: w.duration.into(),
+                    kind: enemy_kind(w.kind),
+                })
+                .collect(),
+            menu: game.menu.as_ref().and_then(|m| menu(m, game)),
+            tally: game.tally.as_ref().map(|t| TallyView {
+                lines: t
+                    .lines
+                    .iter()
+                    .map(|&(l, v, b)| (tally_label(l).to_string(), v.into(), b.into()))
+                    .collect(),
+                revealed: t.revealed.into(),
+                rank: Some(match t.rank {
+                    g::Rank::S => 'S',
+                    g::Rank::A => 'A',
+                    g::Rank::B => 'B',
+                    g::Rank::C => 'C',
+                    g::Rank::D => 'D',
+                }),
+                total: t.total.into(),
+            }),
+            shop: game.shop.as_ref().map(|sh| ShopView {
+                items: sh
+                    .items
+                    .iter()
+                    .map(|it| {
+                        let (name, desc) = item_label(it.item);
+                        ItemView {
+                            name: name.into(),
+                            desc: desc.into(),
+                            level: it.level,
+                            max_level: it.max_level,
+                            price: it.price,
+                            affordable: it.affordable,
+                            owned: it.owned,
+                            sell_value: it.sell_value,
+                        }
+                    })
+                    .collect(),
+                cursor: sh.cursor.into(),
+                sell_hold: sh.sell_hold,
+            }),
+            seed: game.seed,
+            attract: game.attract,
             player: PlayerView {
                 x: p.x,
                 y: p.y,
                 prev_x: p.prev_x,
                 prev_y: p.prev_y,
                 alive: p.alive,
+                focus: p.focus,
+                firing: p.firing,
+                fly_in: p.fly_in,
                 hull: p.hull,
                 max_hull: p.max_hull,
-                ..Default::default()
+                invuln: p.invuln.into(),
+                invuln_cause: p.invuln_cause.map(|c| match c {
+                    g::InvulnCause::Hit => InvulnCause::Hit,
+                    g::InvulnCause::Respawn => InvulnCause::Respawn,
+                    g::InvulnCause::Megablast => InvulnCause::Megablast,
+                    g::InvulnCause::Intro => InvulnCause::Intro,
+                }),
+                core_radius: p.core_radius,
+                bank_ticks: p.bank_ticks,
             },
-            ..Default::default()
+            loadout: LoadoutView {
+                cannon_tier: game.loadout.cannon_tier,
+                wing_lv: game.loadout.wing_lv,
+                tail_lv: game.loadout.tail_lv,
+                magnet_lv: game.loadout.magnet_lv,
+                capacitor_lv: game.loadout.capacitor_lv,
+                drones_owned: game.loadout.drones_owned,
+            },
+            drones: game
+                .drones
+                .iter()
+                .map(|d| DroneView {
+                    x: d.x,
+                    y: d.y,
+                    prev_x: d.prev_x,
+                    prev_y: d.prev_y,
+                    integrity: d.integrity,
+                    max_integrity: d.max_integrity,
+                    wrecked: d.wrecked,
+                    shielding: d.shielding,
+                })
+                .collect(),
+            megablast: MegablastView {
+                meter: game.megablast.meter,
+                stock_cost: game.megablast.stock_cost as f32,
+                stocks: game.megablast.stocks,
+                capacity: game.megablast.capacity,
+                full: game.megablast.full,
+                shockwave: game.megablast.shockwave.map(|w| Shockwave {
+                    x: w.x,
+                    y: w.y,
+                    radius: w.radius,
+                    prev_radius: w.prev_radius,
+                    ticks: w.ticks.into(),
+                }),
+            },
+            chain: ChainView {
+                count: game.chain.count,
+                multiplier: game.chain.multiplier.into(),
+                timer: game.chain.timer.into(),
+                window: game.chain.window.into(),
+                best: game.chain.best,
+                frozen: game.chain.frozen,
+            },
+            enemies: game
+                .enemies
+                .iter()
+                .map(|e| EnemyView {
+                    id: e.id,
+                    kind: enemy_kind(e.kind),
+                    x: e.x,
+                    y: e.y,
+                    prev_x: e.prev_x,
+                    prev_y: e.prev_y,
+                    radius: e.radius,
+                    hp: e.hp.ceil() as i32,
+                    max_hp: e.max_hp.ceil() as i32,
+                    facing: e.facing,
+                    age: e.age,
+                    telegraph: telegraph(&e.telegraph),
+                })
+                .collect(),
+            enemy_bullets: game
+                .enemy_bullets
+                .iter()
+                .map(|b| BulletView {
+                    kind: bullet_kind(b.kind),
+                    x: b.x,
+                    y: b.y,
+                    vx: b.vx,
+                    vy: b.vy,
+                    radius: b.radius,
+                    grazed: b.grazed,
+                    age: b.age.into(),
+                })
+                .collect(),
+            beams: game
+                .beams
+                .iter()
+                .map(|b| BeamView {
+                    id: b.id,
+                    kind: match b.kind {
+                        g::BeamKind::Line => BeamKind::Line,
+                        g::BeamKind::Pillar => BeamKind::Pillar,
+                    },
+                    x0: b.x0,
+                    y0: b.y0,
+                    angle: b.angle,
+                    length: b.length,
+                    width: b.width,
+                    state: match b.state {
+                        g::BeamState::Telegraph => BeamState::Telegraph,
+                        g::BeamState::Active => BeamState::Active,
+                        g::BeamState::Fading => BeamState::Fading,
+                    },
+                    ticks: b.ticks.into(),
+                    duration: b.duration.into(),
+                })
+                .collect(),
+            player_shots: game
+                .player_shots
+                .iter()
+                .map(|s| ShotView {
+                    weapon: weapon(s.weapon),
+                    x: s.x,
+                    y: s.y,
+                    vx: s.vx,
+                    vy: s.vy,
+                    radius: s.radius,
+                    focus: s.focus,
+                    // shortcut: the shot does not record its tier, so a
+                    // mid-flight upgrade restyles shots already fired.
+                    tier: game.loadout.cannon_tier,
+                })
+                .collect(),
+            pickups: game
+                .pickups
+                .iter()
+                .map(|k| PickupView {
+                    id: k.id,
+                    kind: match k.kind {
+                        g::PickupKind::Chip1 => PickupKind::Chip1,
+                        g::PickupKind::Chip5 => PickupKind::Chip5,
+                        g::PickupKind::Shard => PickupKind::Shard,
+                        g::PickupKind::PowerCore => PickupKind::PowerCore,
+                    },
+                    x: k.x,
+                    y: k.y,
+                    prev_x: k.prev_x,
+                    prev_y: k.prev_y,
+                    vx: k.vx,
+                    vy: k.vy,
+                    value: k.value,
+                    homing: k.homing,
+                    ticks_left: k.ticks_left.into(),
+                    age: k.age.into(),
+                    from: k.from.map(bullet_kind),
+                })
+                .collect(),
+            boss: game.boss.as_ref().map(|b| BossView {
+                kind: boss_kind(b.kind),
+                x: b.x,
+                y: b.y,
+                prev_x: b.prev_x,
+                prev_y: b.prev_y,
+                phase: b.phase,
+                phase_count: b.phase_count,
+                phase_hp: b.phase_hp.ceil() as i32,
+                phase_max_hp: b.phase_max_hp.ceil() as i32,
+                invulnerable: b.invulnerable,
+                overload: b.overload,
+                telegraph: telegraph(&b.telegraph),
+                timeout_ticks_left: b.timeout_ticks_left,
+                // The sim's core is the boss body itself; render draws it
+                // as the `Core` part (id `CORE_PART`), emitters follow.
+                parts: std::iter::once(PartView {
+                    id: CORE_PART,
+                    kind: PartKind::Core,
+                    x: b.x,
+                    y: b.y,
+                    prev_x: b.prev_x,
+                    prev_y: b.prev_y,
+                    radius: b.radius,
+                    hp: b.phase_hp.ceil() as i32,
+                    max_hp: b.phase_max_hp.ceil() as i32,
+                    alive: true,
+                    telegraph: None,
+                })
+                .chain(b.parts.iter().map(|q| PartView {
+                    id: q.id.into(),
+                    kind: PartKind::Emitter,
+                    x: q.x,
+                    y: q.y,
+                    prev_x: q.prev_x,
+                    prev_y: q.prev_y,
+                    radius: q.radius,
+                    hp: q.hp.ceil() as i32,
+                    max_hp: q.max_hp.ceil() as i32,
+                    alive: q.alive,
+                    telegraph: telegraph(&q.telegraph),
+                }))
+                .collect(),
+                entrance_progress: b.entrance_progress,
+                defeat_progress: b.defeat_progress,
+            }),
+            telegraph_prims: game
+                .telegraph_prims
+                .iter()
+                .map(|t| TelegraphPrim {
+                    kind: match t.kind {
+                        g::PrimKind::Line => PrimKind::Line,
+                        g::PrimKind::Tick => PrimKind::Tick,
+                        g::PrimKind::Bracket => PrimKind::Bracket,
+                        g::PrimKind::Arc => PrimKind::Arc,
+                    },
+                    a: [t.a.0, t.a.1],
+                    b: [t.b.0, t.b.1],
+                    progress: t.progress,
+                })
+                .collect(),
         }
     }
 
-    /// Maps one frame's sim events, stamped with `world_ticks`.
-    pub fn events_from_game(events: &[V1Event], world_ticks: u64) -> Vec<(u64, SceneEvent)> {
+    /// Maps the frame loop's stamped sim events 1:1 onto the events render
+    /// reacts to; the rest (audio- or flow-only) are dropped.
+    pub fn events_from_game(events: &[(u64, ev::GameEvent)]) -> Vec<(u64, SceneEvent)> {
+        use ev::GameEvent as E;
         events
             .iter()
-            .filter_map(|e| {
-                Some(match *e {
-                    V1Event::PlayerHit { x, y, hull_left } => {
-                        SceneEvent::PlayerHit { x, y, hull_left }
-                    }
-                    V1Event::PlayerDied { x, y, .. } => SceneEvent::PlayerDied { x, y },
+            .filter_map(|(t, e)| {
+                let s = match e {
+                    &E::ShotFired { weapon: w, x, y } => SceneEvent::ShotFired {
+                        weapon: weapon(w),
+                        x,
+                        y,
+                    },
+                    &E::EnemyDamaged { id, kind, x, y } => SceneEvent::EnemyDamaged {
+                        id,
+                        kind: enemy_kind(kind),
+                        x,
+                        y,
+                    },
+                    &E::EnemyDied {
+                        id,
+                        kind,
+                        x,
+                        y,
+                        cause,
+                        facing,
+                        ..
+                    } => SceneEvent::EnemyDied {
+                        id,
+                        kind: enemy_kind(kind),
+                        x,
+                        y,
+                        by_megablast: cause == ev::KillCause::Megablast,
+                        facing,
+                    },
+                    &E::PlayerHit { x, y, hull_left } => SceneEvent::PlayerHit { x, y, hull_left },
+                    &E::PlayerDied { x, y, .. } => SceneEvent::PlayerDied { x, y },
+                    &E::PlayerRespawned { x, y } => SceneEvent::PlayerRespawned { x, y },
+                    &E::Graze { x, y, .. } => SceneEvent::Graze { x, y },
+                    &E::MegablastReady { stocks } => SceneEvent::MegablastReady { stocks },
+                    &E::MegablastFired { x, y, .. } => SceneEvent::MegablastFired { x, y },
+                    E::BulletsCancelled {
+                        positions, credits, ..
+                    } => SceneEvent::BulletsCancelled {
+                        positions: positions
+                            .iter()
+                            .map(|&(x, y, k)| (x, y, bullet_kind(k)))
+                            .collect(),
+                        pays: *credits > 0,
+                    },
+                    &E::ChainMilestone { count, .. } => SceneEvent::ChainMilestone { count },
+                    &E::ChainBroken { count, .. } => SceneEvent::ChainBroken { count },
+                    &E::DroneHit { idx, .. } => SceneEvent::DroneHit { idx },
+                    &E::DroneLost { idx, x, y, .. } => SceneEvent::DroneLost { idx, x, y },
+                    &E::PowerCoreDropped { x, y, .. } => SceneEvent::PowerCoreDropped { x, y },
+                    E::PowerCoreRecovered { .. } => SceneEvent::PowerCoreRecovered,
+                    &E::PowerCoreExpired { x, y } => SceneEvent::PowerCoreExpired { x, y },
+                    &E::CreditCollected { value, .. } => SceneEvent::CreditCollected { value },
+                    E::CollectLineTriggered { .. } => SceneEvent::CollectLineTriggered,
+                    E::Extend { .. } => SceneEvent::Extend,
+                    &E::BossDamaged { part, x, y, .. } => SceneEvent::BossDamaged {
+                        part: part.map(u32::from),
+                        x,
+                        y,
+                    },
+                    &E::BossPartDestroyed { part, x, y, .. } => SceneEvent::BossPartDestroyed {
+                        part: part.into(),
+                        x,
+                        y,
+                    },
+                    &E::BossPhaseChanged { phase, .. } => SceneEvent::BossPhaseChanged { phase },
+                    // GD §14.1 leaves `size` unscaled: 1.0 and up reads as
+                    // a Death-L blast (ART §4.2), below as Death-M.
+                    &E::BossExplosion { x, y, size } => SceneEvent::BossExplosion {
+                        x,
+                        y,
+                        large: size >= 1.0,
+                    },
+                    &E::BossDefeated { x, y, .. } => SceneEvent::BossDefeated { x, y },
+                    E::BossEngaged { .. } => SceneEvent::BossEngaged,
+                    E::NewHighScore { .. } => SceneEvent::NewHighScore,
+                    &E::MenuMoved { index, .. } => SceneEvent::MenuMoved {
+                        index: index.into(),
+                    },
+                    E::ShopItemBought { .. } => SceneEvent::ShopItemBought,
+                    E::ShopItemSold { .. } => SceneEvent::ShopItemSold,
+                    &E::ShopPurchaseFailed { reason, .. } => SceneEvent::ShopPurchaseFailed {
+                        reason: match reason {
+                            g::shop::FailReason::Funds => "NOT ENOUGH CREDITS",
+                            g::shop::FailReason::MaxLevel => "ALREADY AT MAX",
+                            g::shop::FailReason::FullHull => "HULL ALREADY FULL",
+                            g::shop::FailReason::VisitLimit => "ONE PER VISIT",
+                            g::shop::FailReason::MaxLives => "LIVES AT MAX",
+                        }
+                        .into(),
+                    },
+                    E::TallyLine { .. } => SceneEvent::TallyLine,
+                    E::TallyDone { .. } => SceneEvent::TallyDone,
+                    &E::StateChanged { to, .. } => SceneEvent::StateChanged { to: view_state(to) },
+                    E::RunStarted { .. } => SceneEvent::RunStarted,
                     _ => return None,
-                })
+                };
+                Some((*t, s))
             })
-            .map(|e| (world_ticks, e))
             .collect()
     }
-}
 
-fn view_state(s: V1State) -> ViewState {
-    match s {
-        V1State::Title => ViewState::Title,
-        V1State::Attract => ViewState::Attract,
-        V1State::SectorIntro => ViewState::SectorIntro,
-        V1State::Playing(_) => ViewState::Playing,
-        V1State::Paused => ViewState::Paused,
-        V1State::SectorClear => ViewState::SectorClear,
-        V1State::Shop => ViewState::Shop,
-        V1State::GameOver => ViewState::GameOver,
-        V1State::Victory => ViewState::Victory,
+    /// EFFECTS: REDUCED from the sim's menu setting, or the env override.
+    pub fn effects_of(game: &Game, env: EffectsLevel) -> EffectsLevel {
+        if game.effects_reduced {
+            EffectsLevel::Reduced
+        } else {
+            env
+        }
     }
 }
 
-/// Reads the sim's `world_ticks` (kept for the existing call sites).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct V1Clock;
+/// `PartView.id` of the synthesized core (sim part ids are `u8`).
+pub const CORE_PART: u32 = u32::MAX;
 
-impl V1Clock {
-    pub fn advance(&mut self, game: &Game, _real_dt: f32) -> u64 {
-        game.world_ticks
+/// What the renderer keeps of the tick before this frame's (§7.12).
+impl From<&Game> for super::frame::PrevFrame {
+    fn from(game: &Game) -> Self {
+        Self {
+            scroll_y: game.scroll_y,
+            bg_scroll_y: game.bg_scroll_y,
+            world_ticks: game.world_ticks,
+        }
+    }
+}
+
+fn view_state(s: g::GameState) -> ViewState {
+    use g::PlayPhase as P;
+    match s {
+        g::GameState::Title => ViewState::Title,
+        g::GameState::Attract => ViewState::Attract,
+        g::GameState::SectorIntro => ViewState::SectorIntro,
+        g::GameState::Playing(P::Waves | P::MidBossGate | P::BossGate) => ViewState::Playing,
+        g::GameState::Playing(P::MidBossWarning | P::BossWarning) => ViewState::BossWarning,
+        g::GameState::Playing(P::MidBoss | P::Boss) => ViewState::Boss,
+        g::GameState::Playing(P::BossDefeated) => ViewState::BossDefeated,
+        g::GameState::Paused => ViewState::Paused,
+        g::GameState::SectorClear => ViewState::SectorClear,
+        g::GameState::Shop => ViewState::Shop,
+        g::GameState::GameOver => ViewState::GameOver,
+        g::GameState::Victory => ViewState::Victory,
+    }
+}
+
+fn enemy_kind(k: lv::EnemyKind) -> EnemyKind {
+    match k {
+        lv::EnemyKind::Mote => EnemyKind::Mote,
+        lv::EnemyKind::Skiff => EnemyKind::Skiff,
+        lv::EnemyKind::Lancer => EnemyKind::Lancer,
+        lv::EnemyKind::Riser => EnemyKind::Riser,
+        lv::EnemyKind::Loom => EnemyKind::Loom,
+        lv::EnemyKind::Bastion => EnemyKind::Bastion,
+        lv::EnemyKind::Bulwark => EnemyKind::Bulwark,
+    }
+}
+
+fn boss_kind(k: lv::BossKind) -> BossKind {
+    match k {
+        lv::BossKind::Sentinel => BossKind::Sentinel,
+        lv::BossKind::SentinelMk2 => BossKind::SentinelMk2,
+        lv::BossKind::Warden => BossKind::Warden,
+        lv::BossKind::Crucible => BossKind::Crucible,
+        lv::BossKind::Megalith => BossKind::Megalith,
+    }
+}
+
+fn edge(e: lv::Edge) -> Edge {
+    match e {
+        lv::Edge::Top => Edge::Top,
+        lv::Edge::Bottom => Edge::Bottom,
+        lv::Edge::Left => Edge::Left,
+        lv::Edge::Right => Edge::Right,
+    }
+}
+
+fn bullet_kind(k: g::BulletKind) -> BulletKind {
+    match k {
+        g::BulletKind::Pellet => BulletKind::Pellet,
+        g::BulletKind::Needle => BulletKind::Needle,
+        g::BulletKind::Orb => BulletKind::Orb,
+        g::BulletKind::Heavy => BulletKind::Heavy,
+    }
+}
+
+fn weapon(w: g::Weapon) -> Weapon {
+    match w {
+        g::Weapon::Cannon => Weapon::Cannon,
+        g::Weapon::Wing => Weapon::Wing,
+        g::Weapon::Tail => Weapon::Tail,
+        g::Weapon::Drone => Weapon::Drone,
+    }
+}
+
+fn hint(h: g::Hint) -> Hint {
+    match h {
+        g::Hint::Focus => Hint::Focus,
+        g::Hint::Megablast => Hint::Megablast,
+        g::Hint::Graze => Hint::Graze,
+        g::Hint::CollectLine => Hint::CollectLine,
+        g::Hint::RearWarning => Hint::RearWarning,
+        g::Hint::PowerCore => Hint::PowerCore,
+    }
+}
+
+fn telegraph(t: &g::Telegraph) -> Telegraph {
+    use g::TelegraphShape as S;
+    Telegraph {
+        ticks: t.ticks.into(),
+        duration: t.duration.into(),
+        shape: match t.shape {
+            S::AimLine { angle } => TelegraphShape::AimLine { angle },
+            S::Fan { angle, step, count } => TelegraphShape::Fan { angle, step, count },
+            S::Ring { count, angle0 } => TelegraphShape::Ring { count, angle0 },
+            S::Gap { x, w } => TelegraphShape::Gap { x, w },
+            S::Beam { x0, y0, angle, w } => TelegraphShape::Beam { x0, y0, angle, w },
+            S::Rows {
+                x0,
+                pitch,
+                count,
+                zig,
+            } => TelegraphShape::Rows {
+                x0,
+                pitch,
+                count,
+                zig: zig != 0.0,
+            },
+            S::Glow => TelegraphShape::Glow,
+            S::Flash => TelegraphShape::Flash,
+        },
+    }
+}
+
+/// The sim's menus carry item ids; the labels are render's (UI text).
+/// The Shop's own menu is drawn by the shop screen, so it maps to `None`.
+fn menu(m: &g::MenuView, game: &Game) -> Option<MenuView> {
+    use g::MenuItem as I;
+    let kind = match m.kind {
+        g::MenuKind::Title => MenuKind::Title,
+        g::MenuKind::Pause => MenuKind::Pause,
+        g::MenuKind::GameOver => MenuKind::GameOver,
+        g::MenuKind::Victory => MenuKind::Victory,
+        g::MenuKind::Shop => return None,
+    };
+    let items = m
+        .items
+        .iter()
+        .map(|i| match i {
+            I::Start => "START".to_string(),
+            I::Volume => format!("VOLUME: {}", game.volume),
+            I::Effects => format!(
+                "EFFECTS: {}",
+                if game.effects_reduced {
+                    "REDUCED"
+                } else {
+                    "FULL"
+                }
+            ),
+            I::Quit => "QUIT".into(),
+            I::Resume => "RESUME".into(),
+            I::RestartRun => "RESTART RUN".into(),
+            I::QuitToTitle => "QUIT TO TITLE".into(),
+            I::Retry => "RETRY".into(),
+            I::Title => "TITLE".into(),
+        })
+        .collect();
+    // The confirm prompt is drawn as NO / YES rows; its cursor is `yes`.
+    let cursor = m
+        .confirm_prompt
+        .map_or(m.cursor.into(), |c| usize::from(c.yes));
+    Some(MenuView {
+        kind,
+        items,
+        cursor,
+        confirm_prompt: m.confirm_prompt.is_some(),
+    })
+}
+
+fn tally_label(l: g::TallyLine) -> &'static str {
+    match l {
+        g::TallyLine::Enemies => "ENEMIES DOWN",
+        g::TallyLine::MaxChain => "BEST CHAIN",
+        g::TallyLine::Grazes => "GRAZES",
+        g::TallyLine::Cancels => "CANCELS",
+        g::TallyLine::BossTime => "BOSS TIME",
+        g::TallyLine::NoMiss => "NO-MISS BONUS",
+        g::TallyLine::Untouched => "UNTOUCHED",
+        g::TallyLine::Lives => "LIVES LEFT",
+        g::TallyLine::Credits => "CREDITS LEFT",
+    }
+}
+
+fn item_label(i: g::Item) -> (&'static str, &'static str) {
+    match i {
+        g::Item::MainCannon => ("MAIN CANNON", "WIDER, HEAVIER MAIN GUN"),
+        g::Item::WingGuns => ("WING GUNS", "FOCUS-ONLY SIDE GUNS"),
+        g::Item::TailGun => ("TAIL GUN", "COVERS THE REAR"),
+        g::Item::Drone => ("DRONE", "ABSORBS BULLETS, FIRES WITH YOU"),
+        g::Item::Magnet => ("MAGNET", "PULLS CREDITS FROM FURTHER AWAY"),
+        g::Item::Capacitor => ("CAPACITOR", "ONE MORE MEGABLAST STOCK"),
+        g::Item::Repair => ("REPAIR", "RESTORES ONE HULL SEGMENT"),
+        g::Item::ExtraShip => ("EXTRA SHIP", "ONE MORE LIFE"),
     }
 }
 
@@ -742,28 +1279,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn from_game_maps_a_fresh_v1_game() {
+    fn from_game_maps_a_fresh_game() {
         let game = Game::with_seed(7);
         let scene = SceneView::from_game(&game);
         assert_eq!(scene.state, ViewState::Title);
         assert_eq!(scene.player.x, game.player.x);
-        assert!(scene.enemies.is_empty());
+        assert_eq!(scene.world_ticks, game.world_ticks);
+        assert!(scene.menu.is_some(), "the title menu is mapped");
     }
 
     #[test]
-    fn v1_events_are_stamped() {
-        let ev = SceneView::events_from_game(
-            &[
-                V1Event::PlayerHit {
-                    x: 1.0,
-                    y: 2.0,
-                    hull_left: 2,
-                },
-                V1Event::Paused,
-            ],
-            42,
-        );
-        assert_eq!(ev.len(), 1);
-        assert_eq!(ev[0].0, 42);
+    fn from_game_maps_a_played_game() {
+        // Confirm through the title, then let the sector run a while.
+        let mut game = Game::with_seed(7);
+        let confirm = g::Input {
+            confirm: true,
+            ..Default::default()
+        };
+        let fire = g::Input {
+            fire: true,
+            ..Default::default()
+        };
+        let mut seen = Vec::new();
+        for t in 0..3_000 {
+            let input = if t % 2 == 0 && t < 400 { confirm } else { fire };
+            game.tick(&input, crate::FIXED_DT);
+            seen.extend(game.events.drain(..).map(|e| (game.world_ticks, e)));
+        }
+        let scene = SceneView::from_game(&game);
+        assert_eq!(scene.player_shots.len(), game.player_shots.len());
+        assert_eq!(scene.enemies.len(), game.enemies.len());
+        assert_eq!(scene.enemy_bullets.len(), game.enemy_bullets.len());
+        let mapped = SceneView::events_from_game(&seen);
+        assert!(mapped
+            .iter()
+            .any(|(_, e)| matches!(e, SceneEvent::RunStarted)));
+        assert!(mapped
+            .iter()
+            .any(|(_, e)| matches!(e, SceneEvent::ShotFired { .. })));
+        assert!(mapped.windows(2).all(|w| w[0].0 <= w[1].0), "stamps kept");
     }
 }

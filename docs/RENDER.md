@@ -9,9 +9,9 @@ other module touches wgpu, winit or glyphon.
 1. **Scene adapter** (`scene.rs`). `SceneView` is a render-owned mirror of
    the GAMEPLAY_DESIGN §14 sim contract (plus the §14.2 additions).
    `SceneView::from_game(&Game)` is the only code in `src/render` that reads
-   `src/game`, `src/levels` or `src/events`; fields the v1 sim cannot supply
-   stay at their `Default`, and the visual that needs them is skipped.
-   `events_from_game` stamps v1 events with `world_ticks` (from `V1Clock`).
+   `src/game`, `src/levels` or `src/events`: a field-by-field copy of the
+   frozen sim contract (docs/CONTRACT.md). `events_from_game` maps the frame
+   loop's `(world_ticks, GameEvent)` pairs 1:1 onto `SceneEvent`.
 2. **Pure frame builder** (`frame.rs`). `build_frame(&FrameInput,
    &FrameState, size) -> FrameData` takes no GPU types. It runs the area
    builders into an `InstanceSink` (per-layer budgets, whole-effect
@@ -25,6 +25,34 @@ other module touches wgpu, winit or glyphon.
 `FrameState` holds the only renderer state: the clamped UI clock and the
 stamped event log. Every effect is `f(event age)`, ages are in world time
 (`world_ticks`, frozen by pause and hitstop) or UI time (screens).
+
+### from_game
+
+Every `SceneView` field is wired from the sim. Translations:
+
+- `GameState::Playing(phase)` flattens to `Playing` (Waves, both gates),
+  `BossWarning` (both warnings), `Boss` (mid-boss and boss) or
+  `BossDefeated`.
+- The boss core is the boss body: `from_game` prepends a `Core` part
+  (id `scene::CORE_PART`, radius `Boss.radius`, phase HP); the sim's parts
+  follow as `Emitter`s with their `PartId`.
+- Menu, tally-line, shop-item and purchase-failure labels are render's UI
+  text (`scene.rs`); the Shop's own `MenuView` maps to `None` (the shop
+  screen draws it). A confirm prompt's cursor is `yes` (NO = 0, YES = 1).
+- `BossExplosion.size >= 1.0` draws Death-L, below Death-M (GD leaves
+  `size` unscaled). `BulletsCancelled` pays gold when `credits > 0`.
+- `Game.effects_reduced` (the menu toggle) forces REDUCED, as does
+  `MEGABLAST_REDUCE_MOTION=1`. `Game.hitstop > 0` draws with alpha 1.
+- `ShotView.tier` is the current cannon tier (shots do not carry one).
+
+Sim fields render does not read: `hit_flash` (enemy, part, boss, drone;
+render flashes from `EnemyDamaged`/`BossDamaged`/`DroneHit` ages instead),
+`Boss.hull` capsules (render draws its own silhouettes), `Boss.pattern`,
+`loop_ticks`, `Beam.prev_*`, `Shot.damage`, `Player.respawn_ticks`,
+`Enemy.on_screen`, `pace`, `controls_card`, `resume_freeze`,
+`ShopView.lockout_ticks`, `volume` (only in the menu label) and the
+audio/flow-only events (`FiringChanged`, `EnemySpawned`, `EnemyFired`,
+`BeamStarted`, `HintShown`, `PaceChanged`, `Hitstop`, `Paused`, …).
 
 ## Modules
 
