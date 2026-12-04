@@ -2,6 +2,43 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## Unreleased (release candidate, mb-9yw.8) - 2026-12-04
+The studio redesign: "a precision vertical shooter where the enemy's
+firepower is your currency" (REDESIGN.md). Not yet tagged or bumped; the
+next `cog bump` will regenerate this section from the commits since 0.0.1.
+#### Features
+- **(game)** hull segments and a 3 px core, focus, fly-in, death, respawn and the Power Core - (aa3d622)
+- **(game)** graze, kill chain, multiplied score and Megablast charge; Megablast shockwave, shards and chip physics - (7d674f5, 50b7ec0)
+- **(game)** full state machine, menus, shop lockout, tier table, wing/tail guns and positioned drones - (631cf99, 7f8311c)
+- **(game)** pattern primitives, beams, telegraphs, wave model and edge warnings - (824266f, 865e0ad)
+- **(game)** three sectors with the Sentinel, Warden, Crucible and Megalith bosses, economy and shop - (5a152df, c10b107, bdb713f)
+- **(game)** tally, rank, extends and the attract demo - (588ea93)
+- **(render)** "vector luminance" renderer: SceneView seam, linear colour, SDF shapes, readability core, boss silhouettes, age-based FX with a flash limiter, screens, menus, vector logo and sector backgrounds - (efee9cf..7c03f5d)
+- **(music)** prog-tronic soundtrack in Sonomorph scores: title, three sector themes, boss, shop and four one-shots - (a25566d..eb91b88)
+- **(sfx)** 51 effects mapped to GameEvents - (2084f25, ec63e11, b9fb9f8)
+- **(audio)** soundtrack rendered at build time, AudioDirector, live playback and audiocap offline capture - (4610d11, 004ca86, d9cea9e, fc98b6c)
+- **(tooling)** library crate, deterministic autopilot, simbot metrics, offscreen snapshot PNGs and Xvfb live playtests - (995ea1d..c81b48e)
+- **(playtest)** autopilot calibrated to the §13 skill archetypes; per-sector graze, Megablast and chain metrics - (2a71459, 85fff8b)
+#### Bug Fixes
+- **(render)** hide the ship, its shots and cancel rings on the Game Over and Victory screens - (3564cbc)
+- **(playtest)** hold the end screen in gameover and victory snapshots - (ff4b86e)
+- **(game)** ignore Confirm for 1 s on the Victory screen - (a8e342a)
+- **(balance)** move the second extend from 700k to 400k points - (d2ee2d2)
+- **(boss)** cut Crucible and Megalith phase HP after the simbot pass - (c23b8c4)
+- **(game)** reset the arena per sector, cull on all axes, vacuum boss drops - (c2d5411)
+- **(playtest)** sample the best chain every tick - (3a0ee95)
+#### Documentation
+- REDESIGN.md, GAMEPLAY_DESIGN.md, ART_DIRECTION.md, MUSIC_PRODUCTION.md, docs/CONTRACT.md, docs/RENDER.md, docs/AUDIO.md, docs/TOOLING.md
+- **(playtest)** QA playtest and balance report (PLAYTEST_REPORT.md) - (f5990b3)
+- **(readme)** release-candidate overview and known limitations
+#### Tests
+- **(game)** event coverage and determinism over a full seeded run - (1ce24a8)
+- **(render)** masked luminance, colour-blind, roster, resize-storm and real-sim soak checks - (8e6ad40, 9a97c30, b2b759f, 6d5f611)
+- **(coverage)** run the full seeded sessions only with MEGABLAST_FULL_TESTS=1 (cargo test 147 s → 15 s) - (3c45066)
+#### Continuous Integration
+- pin rustc 1.100.1, install ALSA and a C toolchain, build release binaries and run the full coverage session in release - (82e9e32)
+
+- - -
 ## 0.0.1 - 2026-08-08
 #### Bug Fixes
 - **(game)** thread a seeded RNG through Game for deterministic replay - (0076042) - Clement HUSSENOT-DESENONGES
