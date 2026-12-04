@@ -1,0 +1,20 @@
+# 5/4 (3+2): kick on each group, snare on the 2 and the 4.5.
+note 0   0.4 kit_kick A1 122
+note 0.75 0.4 kit_kick A1 98
+note 1   0.3 kit_snare G3 108
+note 1   0.3 kit_snare_wires 60 100
+note 1.5 0.4 kit_kick A1 112
+note 3   0.4 kit_kick A1 118
+note 4   0.3 kit_snare G3 112
+note 4   0.3 kit_snare_wires 60 106
+note 4.5 0.2 kit_snare_wires 60 70
+note 0   0.1 kit_hat 60 96
+note 0.5 0.1 kit_hat 60 68
+note 1   0.1 kit_hat 60 90
+note 1.5 0.1 kit_hat 60 68
+note 2   0.1 kit_hat 60 90
+note 2.5 0.1 kit_hat 60 68
+note 3   0.1 kit_hat 60 96
+note 3.5 0.1 kit_hat 60 68
+note 4   0.1 kit_hat 60 90
+note 4.5 0.2 kit_hat_open 60 80

@@ -66,7 +66,7 @@ include seq_a.inc at=108 transpose=2
 include seq_a.inc at=112 transpose=2
 include seq_a.inc at=116 transpose=2
 include seq_a.inc at=120 transpose=2
-include roll.inc at=108
+include ../shared/roll.inc at=108
 note 108 16 strings_low_trem E3 80
 note 108 16 strings_mid_trem B3 76
 note 108 8 strings_high_trem G#4 74

@@ -1,4 +1,4 @@
-# The motif's Lydian harmony a third below (B-C#-F# / E-F#-C#5), horns.
+# The motif harmonised a Lydian third below (B-C#-F# / E-F#-C#5), horns, in D.
 note 0   0.5 brass_horns B3 96
 note 0.5 0.5 brass_horns C#4 92
 note 1   1.5 brass_horns F#4 104

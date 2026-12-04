@@ -59,11 +59,12 @@ def db(v):
 
 def seam(x, rate):
     """The wrap, last frame -> first: the jump against the piece's own
-    99.9th-percentile step, and the level step in 50 ms windows."""
+    99.9th-percentile step, and the level step between the last and the
+    first second (shorter windows measure the downbeat, not the seam)."""
     jump = np.abs(x[0] - x[-1]).max()
     steps = np.abs(np.diff(x, axis=0)).max(axis=1)
     typical = np.percentile(steps, 99.9)
-    n = rate // 20
+    n = rate
     level = db(np.mean(x[:n] ** 2)) - db(np.mean(x[-n:] ** 2))
     return jump / max(typical, 1e-9), level
 
@@ -100,7 +101,7 @@ def main(paths):
             seam_s = f"{ratio:.2f}x / {step:+.1f} dB"
             if ratio > 1.0:
                 notes.append("seam click")
-            if abs(step) > 6:
+            if abs(step) > 3:
                 notes.append("seam level step")
         else:
             target, tol = -17.0, 1.5

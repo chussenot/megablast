@@ -1,0 +1,290 @@
+score 1
+title Halo Drift (sector 1)
+# E Lydian, 140 bpm, 288 beats (2:03), a seamless loop.
+# Intro 0 | A1 16 | A2 48 | B 80 | 7/8 112 | 5/4 140 | breakdown 160
+# | build 192 | climax 208 | A3 240 | turn 272
+tempo 0 140
+length 288
+loop on
+seed 21
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=-0.4
+
+# --- Intro (4 bars): the sequence opens over a four-on-the-floor pulse.
+include seq.inc
+include seq.inc at=4 transpose=2
+include seq.inc at=8
+include seq.inc at=12 transpose=2
+ramp synth_sequence.cutoff 0 16 -1 0
+note 0 16 electronic_drone E2 90
+note 0 0.4 kit_kick A1 116
+note 1 0.4 kit_kick A1 100
+note 2 0.4 kit_kick A1 110
+note 3 0.4 kit_kick A1 100
+note 4 0.4 kit_kick A1 116
+note 5 0.4 kit_kick A1 100
+note 6 0.4 kit_kick A1 110
+note 7 0.4 kit_kick A1 100
+include drums_half.inc at=8
+include fill.inc at=12
+include call.inc at=8
+
+# --- A1 (8 bars): the band; the call displaced, the answer on glass.
+include drums_8.inc at=16
+include groove_a.inc at=16
+include pads_a.inc at=16
+include call.inc at=16
+include answer_glass.inc at=22.5
+include call.inc at=24
+include answer_glass.inc at=30.5 transpose=2
+
+# --- A2 (8 bars): spiccato strings take the pad's place; the call moves to beat 2.
+include drums_8.inc at=48
+include groove_a.inc at=48
+include spic_a.inc at=48
+include call.inc at=48.5
+include answer_glass.inc at=54
+include call.inc at=64.5 transpose=-3
+include answer_glass.inc at=70 transpose=-5
+note 48 0.1 kit_kick_top A3 100
+note 64 0.1 kit_kick_top A3 100
+
+# --- B (8 bars): half time, long bass, the call stretched on the strings.
+include drums_half.inc at=80
+include drums_half.inc at=84
+include drums_half.inc at=88
+include drums_half.inc at=92
+include drums_half.inc at=96
+include drums_half.inc at=100
+include drums_half.inc at=104
+include fill.inc at=108
+note 80  4 synth_bass C#2 108
+note 84  4 synth_bass B1 108
+note 88  4 synth_bass G#1 108
+note 92  4 synth_bass F#2 108
+note 96  4 synth_bass C#2 110
+note 100 4 synth_bass B1 110
+note 104 4 synth_bass E2 112
+note 108 4 synth_bass F#2 112
+include seq.inc at=80 transpose=-3
+include seq.inc at=84 transpose=-5
+include seq.inc at=88 transpose=4
+include seq.inc at=92 transpose=2
+include seq.inc at=96 transpose=-3
+include seq.inc at=100 transpose=-5
+include seq.inc at=104
+include seq.inc at=108 transpose=2
+note 80  4 synth_pad C#3 72
+note 80  4 synth_pad G#3 68
+note 80  4 synth_pad E4 64
+note 84  4 synth_pad B2 72
+note 84  4 synth_pad F#3 68
+note 84  4 synth_pad D#4 64
+note 88  4 synth_pad G#2 72
+note 88  4 synth_pad D#3 68
+note 88  4 synth_pad B3 64
+note 92  4 synth_pad F#3 72
+note 92  4 synth_pad A#3 68
+note 92  4 synth_pad C#4 64
+note 96  4 synth_pad C#3 72
+note 96  4 synth_pad G#3 68
+note 96  4 synth_pad E4 64
+note 100 4 synth_pad B2 72
+note 100 4 synth_pad F#3 68
+note 100 4 synth_pad D#4 64
+note 104 4 synth_pad E3 72
+note 104 4 synth_pad B3 68
+note 104 4 synth_pad D#4 64
+note 108 4 synth_pad F#3 72
+note 108 4 synth_pad A#3 68
+note 108 4 synth_pad C#4 64
+include call_aug.inc at=80
+include call_aug.inc at=96 transpose=-5
+
+# --- 7/8 (8 bars, 2+2+3): E E F# F# C# C# B F#.
+include drums_78.inc at=112
+include drums_78.inc at=115.5
+include drums_78.inc at=119
+include drums_78.inc at=122.5
+include drums_78.inc at=126
+include drums_78.inc at=129.5
+include drums_78.inc at=133
+include drums_78.inc at=136.5
+include bass_78.inc at=112
+include bass_78.inc at=115.5
+include bass_78.inc at=119 transpose=2
+include bass_78.inc at=122.5 transpose=2
+include bass_78.inc at=126 transpose=-3
+include bass_78.inc at=129.5 transpose=-3
+include bass_78.inc at=133 transpose=-5
+include bass_78.inc at=136.5 transpose=2
+include call.inc at=113.5
+include call.inc at=120.5 transpose=2
+include answer_glass.inc at=127
+include answer_glass.inc at=134 transpose=-5
+note 112   0.3 band_stab E4 100
+note 112   0.3 band_stab B4 100
+note 112   0.3 band_stab D#5 100
+note 119   0.3 band_stab F#4 100
+note 119   0.3 band_stab A#4 100
+note 119   0.3 band_stab C#5 100
+note 126   0.3 band_stab E4 100
+note 126   0.3 band_stab G#4 100
+note 126   0.3 band_stab C#5 100
+note 133   0.3 band_stab D#4 100
+note 133   0.3 band_stab F#4 100
+note 133   0.3 band_stab B4 100
+note 136.5 0.3 band_stab F#4 106
+note 136.5 0.3 band_stab A#4 106
+note 136.5 0.3 band_stab C#5 106
+
+# --- 5/4 (4 bars, 3+2): the answer turned into a clavinet riff.
+include drums_54.inc at=140
+include drums_54.inc at=145
+include drums_54.inc at=150
+include drums_54.inc at=155
+include bass_54.inc at=140
+include bass_54.inc at=145 transpose=2
+include bass_54.inc at=150 transpose=4
+include bass_54.inc at=155 transpose=2
+include answer_ost.inc at=140
+include answer_ost.inc at=145 transpose=2
+include answer_ost.inc at=150 transpose=-3
+include answer_ost.inc at=155 transpose=2
+note 140 10 strings_low E3 78
+note 140 10 strings_mid B3 74
+note 150 10 strings_low G#3 80
+note 150 10 strings_mid D#4 76
+
+# --- Breakdown (8 bars): the drums leave; a pulse, the echoing call.
+note 160 16 synth_bass E1 96
+note 176 8 synth_bass C#2 96
+note 184 8 synth_bass F#1 100
+note 160 16 synth_pad E3 74
+note 160 16 synth_pad B3 70
+note 160 16 synth_pad D#4 66
+note 160 16 synth_pad A#4 62
+note 176 8 synth_pad C#3 74
+note 176 8 synth_pad G#3 70
+note 176 8 synth_pad E4 66
+note 184 8 synth_pad F#3 74
+note 184 8 synth_pad A#3 70
+note 184 8 synth_pad C#4 66
+include seq.inc at=160
+include seq.inc at=164
+include seq.inc at=168 transpose=2
+include seq.inc at=172 transpose=2
+include seq.inc at=176 transpose=-3
+include seq.inc at=180 transpose=-3
+include seq.inc at=184 transpose=2
+include seq.inc at=188 transpose=2
+ramp synth_sequence.cutoff 160 168 0 -1.4
+ramp synth_sequence.cutoff 176 192 -1.4 0.4
+include call.inc at=164
+include answer_glass.inc at=170
+include call.inc at=180 transpose=-3
+include answer_glass.inc at=186 transpose=2
+note 160 0.3 electronic_pulse E2 110
+note 162 0.3 electronic_pulse E2 96
+note 164 0.3 electronic_pulse E2 110
+note 166 0.3 electronic_pulse E2 96
+note 168 0.3 electronic_pulse E2 110
+note 170 0.3 electronic_pulse E2 96
+note 172 0.3 electronic_pulse E2 110
+note 174 0.3 electronic_pulse E2 96
+note 176 0.3 electronic_pulse C#2 110
+note 177 0.3 electronic_pulse C#2 96
+note 178 0.3 electronic_pulse C#2 110
+note 179 0.3 electronic_pulse C#2 96
+note 180 0.3 electronic_pulse C#2 110
+note 181 0.3 electronic_pulse C#2 96
+note 182 0.3 electronic_pulse C#2 110
+note 183 0.3 electronic_pulse C#2 96
+note 184 0.3 electronic_pulse F#2 110
+note 185 0.3 electronic_pulse F#2 100
+note 186 0.3 electronic_pulse F#2 110
+note 187 0.3 electronic_pulse F#2 100
+note 188 0.3 electronic_pulse F#2 112
+note 188.5 0.3 electronic_pulse F#2 100
+note 189 0.3 electronic_pulse F#2 112
+note 189.5 0.3 electronic_pulse F#2 100
+note 190 0.3 electronic_pulse F#2 114
+note 190.5 0.3 electronic_pulse F#2 104
+note 191 0.3 electronic_pulse F#2 116
+note 191.5 0.3 electronic_pulse F#2 108
+
+# --- Build (4 bars): an F# pedal, tremolo strings, the roll.
+include bass.inc at=192 transpose=2
+include bass.inc at=196 transpose=2
+include bass.inc at=200 transpose=2
+include bass.inc at=204 transpose=2
+include seq.inc at=192 transpose=2
+include seq.inc at=196 transpose=2
+include seq.inc at=200 transpose=2
+include seq.inc at=204 transpose=2
+include ../shared/roll.inc at=192
+note 192 16 strings_low_trem F#3 80
+note 192 16 strings_mid_trem C#4 76
+note 192 16 strings_high_trem A#4 74
+note 192 16 timpani_roll F#2 80
+ramp strings_low_trem.gain 192 208 -10 0
+ramp strings_mid_trem.gain 192 208 -10 0
+ramp strings_high_trem.gain 192 208 -10 0
+ramp timpani_roll.gain 192 208 -14 0
+note 200 8 electronic_air 60 96
+ramp electronic_air.cutoff 200 208 -1.5 1.5
+note 192 0.4 kit_kick A1 120
+note 194 0.4 kit_kick A1 110
+note 196 0.4 kit_kick A1 120
+note 198 0.4 kit_kick A1 110
+note 200 0.4 kit_kick A1 120
+note 201 0.4 kit_kick A1 110
+note 202 0.4 kit_kick A1 120
+note 203 0.4 kit_kick A1 110
+note 204 0.4 kit_kick A1 120
+note 205 0.4 kit_kick A1 110
+note 206 0.4 kit_kick A1 120
+note 207 0.4 kit_kick A1 116
+
+# --- Climax (8 bars): the full statement, at last.
+include statement.inc at=208
+include groove_st.inc at=208
+include drums_8.inc at=208
+note 208 0.1 kit_kick_top A3 110
+note 224 0.1 kit_kick_top A3 110
+note 208 1 timpani E2 112
+note 216 1 timpani C#2 104
+note 224 1 timpani E2 112
+note 232 1 timpani G#2 108
+
+# --- A3 (8 bars): A's harmony again, spiccato and pad together, the call on horns.
+include drums_8.inc at=240
+include groove_a.inc at=240
+include spic_a.inc at=240
+include pads_a.inc at=240
+note 240.5 0.5 brass_horns E4 96
+note 241   0.5 brass_horns F#4 92
+note 241.5 1.5 brass_horns B4 104
+note 248.5 0.5 brass_horns E4 96
+note 249   0.5 brass_horns F#4 92
+note 249.5 1.5 brass_horns B4 104
+include answer_glass.inc at=262
+include answer_glass.inc at=269.5 transpose=2
+
+# --- Turn (4 bars): half time, thinning to the intro's sequence.
+include drums_half.inc at=272
+include drums_half.inc at=276
+include drums_half.inc at=280
+include fill.inc at=284
+include bass.inc at=272
+include bass.inc at=276 transpose=2
+include bass.inc at=280 transpose=-3
+include bass.inc at=284 transpose=2
+include seq.inc at=272
+include seq.inc at=276 transpose=2
+include seq.inc at=280 transpose=-3
+include seq.inc at=284 transpose=2
+ramp synth_sequence.cutoff 272 288 0.4 -1
+note 272 16 electronic_drone E2 80

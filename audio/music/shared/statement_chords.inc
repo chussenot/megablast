@@ -1,4 +1,4 @@
-# The statement's eight bars of strings: D | E/D | Bm7 | E | D | E/D | F#m7 | E
+# The statement's eight bars of strings, in D: D | E/D | Bm7 | E | D | E/D | F#m7 | E
 note 0  4 strings_low D3 84
 note 0  4 strings_low A3 80
 note 0  4 strings_mid F#4 78
