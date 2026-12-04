@@ -613,6 +613,7 @@ mod tests {
     #[test]
     fn s2_boss_triggers_at_127_8_s_of_scroll_and_the_midboss_holds_scroll() {
         let mut g = start(2);
+        g.player.invuln = u16::MAX;
         let mut held_at = None;
         for _ in 0..40_000 {
             idle(&mut g, 1);
