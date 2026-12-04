@@ -95,7 +95,10 @@ Linux builds need `libasound2-dev` (cpal) and a C compiler (the studio).
   ```
 
   Plays a seeded autopilot game headless and writes 16-bit 48 kHz stereo,
-  printing each music change to stderr. Deterministic (the same arguments
-  give the same file), about 400× real time. Measured on seed 3, expert,
-  600 s: -20.9 LUFS integrated at the default VOLUME 8, true peak
-  -3.4 dBFS.
+  printing each music change and stinger (warning, clear, gameover,
+  victory) to stderr. Deterministic (the same arguments give the same
+  file), about 100× real time. Measured on seed 3, expert, a full 640 s
+  run to Victory (after the QA autopilot pass, which grazes and
+  Megablasts far more): -18.4 LUFS integrated at the default VOLUME 8,
+  LRA 5.3 LU, true peak -2.0 dBFS, no clipped samples; boss fights run
+  -17 to -16 LUFS, waves -19.5 (PLAYTEST_REPORT.md).
