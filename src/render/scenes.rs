@@ -21,6 +21,8 @@ pub struct BuiltScene {
     /// Debug quads drawn on top of everything (swatches, the gallery);
     /// they bypass the layer budgets.
     pub overlay: Vec<Instance>,
+    /// How long ago, in UI time, the scene's events arrived.
+    pub event_ui_age: f32,
 }
 
 impl BuiltScene {
@@ -33,6 +35,7 @@ impl BuiltScene {
             effects: EffectsLevel::Full,
             ui_time: 10.0,
             overlay: Vec::new(),
+            event_ui_age: 0.0,
         }
     }
 
@@ -69,7 +72,7 @@ impl BuiltScene {
         st.advance(&input);
         st.ui_time = self.ui_time;
         for l in &mut st.log {
-            l.ui = self.ui_time;
+            l.ui = self.ui_time - self.event_ui_age;
         }
         st
     }
@@ -88,6 +91,16 @@ pub const NAMES: &[&str] = &[
     "megablast_50",
     "fx_mix",
     "fx_mix_reduced",
+    "title",
+    "attract",
+    "sector_intro",
+    "boss_warning",
+    "tally",
+    "shop",
+    "pause",
+    "game_over",
+    "victory",
+    "wipe_mid",
     "hud_states_1",
     "hud_states_2",
     "hud_states_3",
@@ -109,6 +122,8 @@ pub fn build(name: &str) -> Option<BuiltScene> {
         "megablast_20" => megablast_at(0.20),
         "megablast_50" => megablast_at(0.50),
         "fx_mix" => fx_mix(EffectsLevel::Full),
+        "title" | "attract" | "sector_intro" | "boss_warning" | "tally" | "shop" | "pause"
+        | "game_over" | "victory" | "wipe_mid" => screen(name),
         "fx_mix_reduced" => fx_mix(EffectsLevel::Reduced),
         "hud_states_1" => hud_states(1),
         "hud_states_2" => hud_states(2),
@@ -909,6 +924,188 @@ fn roster() -> BuiltScene {
     b
 }
 
+fn menu(kind: MenuKind, items: &[&str], cursor: usize) -> Option<MenuView> {
+    Some(MenuView {
+        kind,
+        items: items.iter().map(|s| s.to_string()).collect(),
+        cursor,
+        confirm_prompt: false,
+    })
+}
+
+fn tally_view(victory: bool) -> Option<TallyView> {
+    let mut lines = vec![
+        ("ENEMIES DOWN".to_string(), 312, 3_120),
+        ("BEST CHAIN".to_string(), 88, 4_400),
+        ("GRAZES".to_string(), 140, 1_400),
+        ("NO-MISS BONUS".to_string(), 1, 10_000),
+    ];
+    if victory {
+        lines.push(("LIVES LEFT".into(), 2, 20_000));
+        lines.push(("CREDITS LEFT".into(), 640, 6_400));
+    }
+    Some(TallyView {
+        revealed: lines.len(),
+        lines,
+        rank: Some(if victory { 'S' } else { 'A' }),
+        total: 2_450_000,
+    })
+}
+
+fn shop_view() -> Option<ShopView> {
+    let item = |name: &str, desc: &str, level, max_level, price: Option<u32>, affordable, owned| {
+        ItemView {
+            name: name.into(),
+            desc: desc.into(),
+            level,
+            max_level,
+            price,
+            affordable,
+            owned,
+            sell_value: price.unwrap_or(0) / 2,
+        }
+    };
+    Some(ShopView {
+        items: vec![
+            item(
+                "CANNON T3",
+                "WIDER, HEAVIER MAIN GUN",
+                2,
+                4,
+                Some(900),
+                true,
+                true,
+            ),
+            item(
+                "WING GUNS",
+                "FOCUS-ONLY SIDE GUNS",
+                1,
+                2,
+                Some(450),
+                true,
+                true,
+            ),
+            item("TAIL GUN", "COVERS THE REAR", 0, 1, Some(300), true, false),
+            item(
+                "DRONE",
+                "ABSORBS BULLETS, FIRES WITH YOU",
+                1,
+                2,
+                Some(1_600),
+                false,
+                true,
+            ),
+            item(
+                "MAGNET",
+                "PULLS CREDITS FROM FURTHER AWAY",
+                0,
+                2,
+                Some(250),
+                true,
+                false,
+            ),
+            item(
+                "CAPACITOR",
+                "ONE MORE MEGABLAST STOCK",
+                1,
+                2,
+                Some(1_200),
+                true,
+                true,
+            ),
+            item(
+                "REPAIR",
+                "RESTORES ONE HULL SEGMENT",
+                0,
+                0,
+                Some(120),
+                true,
+                false,
+            ),
+            item("EXTRA SHIP", "ONE MORE LIFE", 2, 2, None, false, true),
+        ],
+        cursor: 1,
+        sell_hold: 0.4,
+    })
+}
+
+/// One hand-built frame per screen (§6.5) plus `wipe_mid` (§6.6).
+fn screen(name: &str) -> BuiltScene {
+    let mut s = base(3000);
+    s.state_ticks = 300;
+    let mut events = Vec::new();
+    let mut ui_age = 0.0;
+    match name {
+        "title" => {
+            s.state = ViewState::Title;
+            s.menu = menu(MenuKind::Title, &["START", "EFFECTS: FULL", "QUIT"], 0);
+        }
+        "attract" => {
+            s.state = ViewState::Attract;
+            s.attract = true;
+        }
+        "sector_intro" => {
+            s.state = ViewState::SectorIntro;
+            s.sector = 2;
+            s.sector_name = "FOUNDRY WARD".into();
+            s.state_ticks = 120;
+        }
+        "boss_warning" => {
+            s.state = ViewState::BossWarning;
+            s.boss = Some(megalith(1));
+            s.state_ticks = 160;
+        }
+        "tally" | "victory" => {
+            s.state = if name == "tally" {
+                ViewState::SectorClear
+            } else {
+                ViewState::Victory
+            };
+            s.tally = tally_view(name == "victory");
+            events.push((3000, SceneEvent::TallyDone));
+            ui_age = 2.0;
+        }
+        "shop" => {
+            s.state = ViewState::Shop;
+            s.sector = 2;
+            s.shop = shop_view();
+        }
+        "pause" => {
+            s.state = ViewState::Paused;
+            s.menu = menu(
+                MenuKind::Pause,
+                &["RESUME", "RESTART RUN", "QUIT TO TITLE"],
+                0,
+            );
+            s.enemy_bullets
+                .push(bullet(BulletKind::Orb, 200.0, 300.0, 3.1, 100.0));
+        }
+        "game_over" => {
+            s.state = ViewState::GameOver;
+            s.score = 9_100_000;
+            s.chain.best = 88;
+            s.sector = 2;
+            s.menu = menu(MenuKind::GameOver, &["RETRY", "TITLE"], 0);
+        }
+        _ => {
+            // wipe_mid: 0.2 s into the covering sweep from Title to Intro.
+            s.state = ViewState::Title;
+            s.menu = menu(MenuKind::Title, &["START", "EFFECTS: FULL", "QUIT"], 0);
+            events.push((
+                3000,
+                SceneEvent::StateChanged {
+                    to: ViewState::SectorIntro,
+                },
+            ));
+            ui_age = 0.2;
+        }
+    }
+    let mut b = BuiltScene::new(s);
+    b.events = events;
+    b.event_ui_age = ui_age;
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -984,6 +1181,34 @@ mod tests {
             let d = build(name).unwrap().frame();
             assert!(d.coverage <= 2.2e6, "{name}: {}", d.coverage);
             assert_eq!(d.drops, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn wipe_mid_shows_the_beam_and_screens_have_their_titles() {
+        let d = build("wipe_mid").unwrap().frame();
+        let r = d.range(Layer::L12, Layer::L12);
+        let beam = d.instances[r.start as usize..r.end as usize]
+            .iter()
+            .find(|i| i.id() == CAPSULE)
+            .expect("beam");
+        assert!(
+            (beam.center[1] - 640.0).abs() < 1.0,
+            "beam at 0.2 s: {:?}",
+            beam.center
+        );
+        for (name, title) in [
+            ("pause", "PAUSED"),
+            ("game_over", "GAME OVER"),
+            ("tally", "SECTOR CLEAR"),
+            ("victory", "VICTORY"),
+            ("shop", "SHOP"),
+            ("boss_warning", "WARNING"),
+            ("sector_intro", "SECTOR 2"),
+            ("attract", "PRESS ANY KEY"),
+        ] {
+            let texts = build(name).unwrap().frame().texts;
+            assert!(texts.iter().any(|t| t.text == title), "{name}: no {title}");
         }
     }
 

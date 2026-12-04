@@ -98,7 +98,7 @@ pub fn keycap(
     key: &str,
     alpha: f32,
 ) -> f32 {
-    let w = approx_width(key, TextStyle::Label) + 8.0;
+    let w = approx_width(key, TextStyle::Label) + 12.0;
     sink.push(
         layer,
         Instance::new(CHAMFER, [x + 0.5 * w, y + 8.0], [0.5 * w, 8.0])
@@ -130,7 +130,7 @@ pub fn prompt(
     color: Srgba,
 ) {
     let a = color.alpha();
-    let kw = key.map_or(0.0, |k| approx_width(k, TextStyle::Label) + 16.0);
+    let kw = key.map_or(0.0, |k| approx_width(k, TextStyle::Label) + 20.0);
     let x0 = cx - 0.5 * (kw + approx_width(text, style));
     if let Some(k) = key {
         let line = style.spec().line;

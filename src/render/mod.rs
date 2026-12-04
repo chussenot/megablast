@@ -13,6 +13,7 @@ pub mod frame;
 pub mod fx;
 pub mod hud;
 pub mod layers;
+pub mod logo;
 pub mod offscreen;
 pub mod palette;
 pub mod scene;
