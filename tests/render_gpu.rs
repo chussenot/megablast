@@ -390,3 +390,52 @@ fn step4_letterbox_and_hidpi_match_the_scaled_capture() {
         }
     }
 }
+
+// ---------------------------------------------------------------- step 5
+
+/// Measured silhouettes (2·half + stroke, §3.1) and tier hues of the
+/// roster's normal column.
+#[test]
+fn step5_roster_sizes_and_tier_colours() {
+    use megablast::render::scene::EnemyKind;
+    let Some(mut r) = renderer() else { return };
+    let b = scenes::build("roster").unwrap();
+    let img = render(&mut r, &b, [600, 800]);
+    for (row, kind) in scenes::ROSTER.into_iter().enumerate() {
+        let [cx, cy] = scenes::roster_pos(row, 0);
+        let (x0, y0) = (cx as u32 - 50, cy as u32 - 40);
+        let crop: Vec<(u32, u32, f32)> = (y0..y0 + 80)
+            .flat_map(|y| (x0..x0 + 100).map(move |x| (x, y)))
+            .map(|(x, y)| (x, y, lum(linear(img.at(x, y)))))
+            .collect();
+        let max = crop.iter().map(|c| c.2).fold(0.0, f32::max);
+        // Tier hue at the brightest stroke pixel: G/R separates T1/T2/T3.
+        let &(bx, by, _) = crop.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+        let p = linear(img.at(bx, by));
+        let gr = p[1] / p[0];
+        let (tier, want) = match kind {
+            EnemyKind::Mote => (palette::T1_AMBER, 0),
+            EnemyKind::Skiff | EnemyKind::Lancer | EnemyKind::Riser => (palette::T2_ORANGE, 1),
+            _ => (palette::T3_RED, 2),
+        };
+        let tiers = [palette::T1_AMBER, palette::T2_ORANGE, palette::T3_RED]
+            .map(|t| linear(t.0)[1] / linear(t.0)[0]);
+        let nearest = (0..3)
+            .min_by(|&a, &b| (tiers[a] - gr).abs().total_cmp(&(tiers[b] - gr).abs()))
+            .unwrap();
+        assert_eq!(nearest, want, "{kind:?}: G/R {gr} vs {tier:?}");
+        let expect = match kind {
+            EnemyKind::Mote => [23.5, 21.5],
+            EnemyKind::Lancer => [26.0, 32.0],
+            EnemyKind::Bastion => [2.0 * 20.0 * 0.866 + 2.0, 42.0],
+            _ => continue,
+        };
+        let ink: Vec<_> = crop.iter().filter(|c| c.2 > 0.45 * max).collect();
+        let w = ink.iter().map(|c| c.0).max().unwrap() - ink.iter().map(|c| c.0).min().unwrap() + 1;
+        let h = ink.iter().map(|c| c.1).max().unwrap() - ink.iter().map(|c| c.1).min().unwrap() + 1;
+        assert!(
+            (w as f32 - expect[0]).abs() <= 1.0 && (h as f32 - expect[1]).abs() <= 1.0,
+            "{kind:?}: measured {w}x{h}, want {expect:?}"
+        );
+    }
+}

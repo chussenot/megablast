@@ -82,6 +82,7 @@ pub const NAMES: &[&str] = &[
     "boss_overload_focus",
     "focus_graze",
     "stress",
+    "roster",
     "hud_states_1",
     "hud_states_2",
     "hud_states_3",
@@ -98,6 +99,7 @@ pub fn build(name: &str) -> Option<BuiltScene> {
         "focus_graze" => focus_graze(),
         "showcase" => showcase(),
         "stress" => stress(),
+        "roster" => roster(),
         "hud_states_1" => hud_states(1),
         "hud_states_2" => hud_states(2),
         "hud_states_3" => hud_states(3),
@@ -616,6 +618,117 @@ fn hud_states(n: u8) -> BuiltScene {
     b
 }
 
+pub const ROSTER: [EnemyKind; 7] = [
+    EnemyKind::Mote,
+    EnemyKind::Skiff,
+    EnemyKind::Lancer,
+    EnemyKind::Riser,
+    EnemyKind::Loom,
+    EnemyKind::Bastion,
+    EnemyKind::Bulwark,
+];
+
+/// Column x of the roster: normal, hit, telegraphing, damaged.
+pub const ROSTER_COLS: [f32; 4] = [80.0, 210.0, 340.0, 470.0];
+
+pub fn roster_pos(row: usize, col: usize) -> [f32; 2] {
+    [ROSTER_COLS[col], 100.0 + row as f32 * 84.0]
+}
+
+/// The telegraph each kind shows in the roster (GD `Telegraph`).
+pub fn roster_telegraph(kind: EnemyKind) -> TelegraphShape {
+    match kind {
+        EnemyKind::Skiff => TelegraphShape::Flash,
+        EnemyKind::Lancer => TelegraphShape::AimLine {
+            angle: std::f32::consts::PI + 0.3,
+        },
+        EnemyKind::Loom => TelegraphShape::Fan {
+            angle: std::f32::consts::PI,
+            step: 0.3,
+            count: 5,
+        },
+        EnemyKind::Bulwark => TelegraphShape::Ring {
+            count: 12,
+            angle0: 0.0,
+        },
+        _ => TelegraphShape::Glow,
+    }
+}
+
+/// Step 5: every kind normal, under hit feedback, telegraphing and below
+/// 25% HP; every `telegraph_prims` kind, edge warnings on all four edges
+/// and the collection line along the bottom.
+fn roster() -> BuiltScene {
+    // A tick where the Mote's seeded wobble is ~0, so its box is upright.
+    let phase = super::frame::hash01(0, 7) * std::f32::consts::TAU;
+    let ticks = (1200..1320u64)
+        .min_by(|&a, &b| {
+            let w = |t: u64| {
+                ((t as f32 / 120.0) * std::f32::consts::TAU + phase)
+                    .sin()
+                    .abs()
+            };
+            w(a).total_cmp(&w(b))
+        })
+        .unwrap();
+    let mut s = base(ticks);
+    s.state = ViewState::Playing;
+    s.player.x = 560.0;
+    s.player.y = 700.0;
+    s.player.prev_x = 560.0;
+    s.player.prev_y = 700.0;
+    let mut events = Vec::new();
+    for (row, kind) in ROSTER.into_iter().enumerate() {
+        for col in 0..4 {
+            let [x, y] = roster_pos(row, col);
+            let id = (row * 4 + col) as u32;
+            let mut e = enemy(id, kind, x, y);
+            match col {
+                1 => events.push((ticks, SceneEvent::EnemyDamaged { id, kind, x, y })),
+                2 => {
+                    e.telegraph = Some(Telegraph {
+                        ticks: 30,
+                        duration: 60,
+                        shape: roster_telegraph(kind),
+                    })
+                }
+                3 => e.hp = 2,
+                _ => {}
+            }
+            s.enemies.push(e);
+        }
+    }
+    let prim = |kind, a, b| TelegraphPrim {
+        kind,
+        a,
+        b,
+        progress: 0.5,
+    };
+    s.telegraph_prims = vec![
+        prim(PrimKind::Line, [540.0, 120.0], [540.0, 220.0]),
+        prim(PrimKind::Tick, [560.0, 260.0], [560.0, 272.0]),
+        prim(PrimKind::Bracket, [540.0, 320.0], [540.0, 340.0]),
+        prim(PrimKind::Arc, [550.0, 420.0], [580.0, 420.0]),
+    ];
+    let warn = |edge, offset, kind| EdgeWarning {
+        edge,
+        offset,
+        ticks_left: 70,
+        duration: 144,
+        kind,
+    };
+    s.edge_warnings = vec![
+        warn(Edge::Top, 540.0, EnemyKind::Skiff),
+        warn(Edge::Left, 690.0, EnemyKind::Mote),
+        warn(Edge::Right, 520.0, EnemyKind::Lancer),
+        warn(Edge::Bottom, 150.0, EnemyKind::Riser),
+    ];
+    s.collect_line_y = Some(740.0);
+    let mut b = BuiltScene::new(s);
+    b.events = events;
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,5 +786,69 @@ mod tests {
         assert!((hull.color.alpha() - 0.3).abs() < 0.01, "{:?}", hull.color);
         let mega = data.texts.iter().find(|t| t.text == "MEGABLAST").unwrap();
         assert!(mega.color.alpha() > 0.99);
+    }
+
+    fn l6(b: &BuiltScene) -> Vec<Instance> {
+        let d = b.frame();
+        let r = d.range(Layer::L6, Layer::L6);
+        d.instances[r.start as usize..r.end as usize].to_vec()
+    }
+
+    /// Step 5: every GD `Telegraph` kind and every prim kind adds visible
+    /// L6 geometry, and no telegraph is a filled round dot or carries a
+    /// bullet composite.
+    #[test]
+    fn every_telegraph_is_visible_and_never_a_filled_dot() {
+        let roster = build("roster").unwrap();
+        for inst in l6(&roster) {
+            let id = inst.id();
+            assert!(id != BULLET_ORB && id != BULLET_RICE, "{inst:?}");
+            assert!(
+                !(id == CIRCLE && inst.c2.alpha() > 0.0),
+                "filled telegraph dot {inst:?}"
+            );
+        }
+        let shapes = [
+            TelegraphShape::Flash,
+            TelegraphShape::Glow,
+            TelegraphShape::AimLine { angle: 3.0 },
+            TelegraphShape::Fan {
+                angle: 3.1,
+                step: 0.3,
+                count: 5,
+            },
+            TelegraphShape::Ring {
+                count: 12,
+                angle0: 0.0,
+            },
+        ];
+        for kind in ROSTER {
+            for shape in shapes {
+                let mut b = BuiltScene::new(base(600));
+                b.scene.enemies.push(enemy(0, kind, 300.0, 300.0));
+                let quiet = l6(&b).len();
+                b.scene.enemies[0].telegraph = Some(Telegraph {
+                    ticks: 30,
+                    duration: 60,
+                    shape,
+                });
+                assert!(l6(&b).len() > quiet, "{kind:?} {shape:?} adds nothing");
+            }
+        }
+        for kind in [
+            PrimKind::Line,
+            PrimKind::Tick,
+            PrimKind::Bracket,
+            PrimKind::Arc,
+        ] {
+            let mut b = BuiltScene::new(base(600));
+            b.scene.telegraph_prims.push(TelegraphPrim {
+                kind,
+                a: [200.0, 300.0],
+                b: [260.0, 300.0],
+                progress: 0.5,
+            });
+            assert!(!l6(&b).is_empty(), "{kind:?}");
+        }
     }
 }
