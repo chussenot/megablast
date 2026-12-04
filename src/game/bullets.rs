@@ -270,14 +270,14 @@ mod tests {
         let def = defs::MEGALITH_MERIDIAN;
         g.start_beam(&def, g.player.x + 100.0, 0.0, 0.0);
         idle(&mut g, def.telegraph as u32 - 1);
-        assert_eq!(g.player.hull, 3, "telegraphs never hit");
+        assert_eq!(g.player.hull, player::MAX_HULL, "telegraphs never hit");
         idle(&mut g, 1);
         assert!(g
             .events
             .iter()
             .any(|e| matches!(e, GameEvent::BeamStarted { .. })));
         idle(&mut g, 1);
-        assert_eq!(g.player.hull, 2);
+        assert_eq!(g.player.hull, player::MAX_HULL - 1);
         idle(&mut g, def.active as u32 + BEAM_FADE_TICKS as u32 + 6);
         assert!(g.beams.is_empty());
         assert!(g
@@ -323,6 +323,6 @@ mod tests {
         });
         g.boss = Some(boss);
         g.resolve_contact();
-        assert_eq!(g.player.hull, 2);
+        assert_eq!(g.player.hull, player::MAX_HULL - 1);
     }
 }

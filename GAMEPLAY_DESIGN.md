@@ -78,8 +78,12 @@ FOCUS and MEGABLAST with their keys.
 
 ### 2.2 Hull, invulnerability, lives
 
-- **Hull:** 3 segments. Every enemy bullet, beam contact or body contact removes 1. Hull carries
-  over between sectors; only Repair (§6) and respawn restore it.
+- **Hull:** 5 segments (was 3; raised in the accessibility pass). Every enemy bullet, beam
+  contact or body contact removes 1. Hull carries over between sectors; Repair (§6), respawn and
+  regeneration restore it.
+- **Hull regeneration:** after 2.0 s (240 ticks) without a hit, the hull regains one segment, then
+  one more every 1.5 s (180 ticks) up to the maximum. Any hit restarts the 2.0 s wait. It runs only
+  while the ship is alive and out of its fly-in, and freezes with hitstop and pause.
 - **Hull hit:**
   - 6-tick hitstop.
   - 1.0 s (120 ticks) of invulnerability, with the ship blinking at 10 Hz.
@@ -89,7 +93,7 @@ FOCUS and MEGABLAST with their keys.
   - During any invulnerability, bullets pass through the ship and the drones instead of being
     used up (fixes v1).
 - **Lives:** `lives` counts ships remaining **including the one in play**. Start with 3, maximum
-  5. Extra ships come from score (§11) and the shop.
+  7. Extra ships come from score (§11) and the shop.
 - **Death** (last hull segment lost):
   1. 18-tick hitstop and an explosion.
   2. Every enemy bullet on screen is cancelled, with no shards.
@@ -101,7 +105,7 @@ FOCUS and MEGABLAST with their keys.
   7. After 1.0 s, the respawn fly-in starts.
   8. Respawn invulnerability lasts 3.0 s from the start of the fly-in. The ship can fire, but
      cannot graze.
-  9. The hull refills to 3.
+  9. The hull refills to 5.
 - **Fly-in (one rule for SectorIntro and respawn):** the ship moves from (300, 820) to (300, 700)
   over 0.75 s with ease-out. During the fly-in, movement input and Megablast are ignored, Fire
   works, and the y ≤ 776 clamp does not apply.
@@ -390,7 +394,7 @@ skill turns into money.
 | Magnet | Lv1 150 · Lv2 300 | Radius 90 / 160 | Income without visiting the collection line: about +10 / +18 points of chip collection |
 | Megablast Capacitor | Lv1 500 (2 stocks) · Lv2 800 (3 stocks) | Capacity | The greed build: bank charge for boss peaks and cash out bigger |
 | Hull Repair | 120 per segment (repeatable) | +1 hull, up to 3 | Survival: hull carries over between sectors |
-| Extra Ship | 900, then 1,300; one per visit; 5 lives max | +1 life | Safety that competes directly with power |
+| Extra Ship | 900, then 1,300; one per visit; 7 lives max | +1 life | Safety that competes directly with power |
 
 There are 8 items plus LAUNCH. Buying every upgrade costs 7,450 credits, before Repairs and Extra
 Ships. An average player earns ~3,350 across the two shops (45%), an expert ~5,380 (72%): the
@@ -952,9 +956,11 @@ x = 300 + 100·sin(0.35t). Loop 12.0 s, ≈ 305 bullets:
 
 **Final tally (Victory):** sector tallies + lives remaining × 50,000 + leftover credits × 50.
 
-**Extra ships:** at **250,000** and **400,000** points (the average player reaches them early in
-S2 and midway through S3; the second was 700,000 until the QA balance pass measured the average
-bot at ~315k after S2 and ~370k midway through S3, see `PLAYTEST_REPORT.md`). At 5 lives, an extend gives 50,000 instead.
+**Extra ships:** at **100,000**, **250,000**, **400,000**, **600,000** and **800,000** points.
+The accessibility pass added the 100k, 600k and 800k extends; before it there were only 250k and
+400k (the second was 700,000 until the QA balance pass measured the average bot at ~315k after S2
+and ~370k midway through S3, see `PLAYTEST_REPORT.md`). At 7 lives, an extend gives 50,000
+instead.
 
 **Expected totals (cleared runs).** Assuming a mean chain multiplier of 2.0 / 2.0 / 2.2 per
 sector for the average player and 3.0 / 3.3 / 3.5 for the expert: average ≈ 175k + 324k + 523k +
@@ -1030,8 +1036,9 @@ jitter and decision noise come from its own RNG, seeded by `BotConfig.seed` and 
 | Sector length, intro to end of tally | 3:16 / 4:17 / 5:09 | **3:01 / 3:37 / 4:01** | 2:54 / 3:14 / 3:29 |
 | Final score (cleared runs) | — | 1.0–1.4 M | 2.2–3.0 M |
 
-**Hull budget check (average):** 3 + 5 + 6 = 14 hits per run, against 9 (3 ships) + 3 (250k
-extend) + 3 (400k extend) + ~2 Repairs = 17. Hull-hit targets are medians among runs that reach
+**Hull budget check (average):** 3 + 5 + 6 = 14 hits per run, against 15 (3 ships × 5) + 5 per
+extend reached + ~2 Repairs, plus regeneration (accessibility pass; it was 9 + 3 + 3 + 2 = 17
+with a 3-segment hull). Hull-hit targets are medians among runs that reach
 the sector.
 
 **Run length (average):** S1 = 125 s of waves + 2 gate + 3 WARNING/entrance + 44 fight + 3.5

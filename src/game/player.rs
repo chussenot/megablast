@@ -10,7 +10,11 @@ pub const FOCUS_SPEED: f32 = 140.0;
 pub const CORE_RADIUS: f32 = 3.0;
 /// Chips are collected within this distance of the core (§2.1).
 pub const PICKUP_RADIUS: f32 = 22.0;
-pub const MAX_HULL: u8 = 3;
+pub const MAX_HULL: u8 = 5;
+/// Ticks without a hit before the hull starts to regenerate.
+pub const REGEN_DELAY: u16 = 240;
+/// Ticks per regenerated hull segment once regeneration has started.
+pub const REGEN_INTERVAL: u16 = 180;
 /// Bounds of the player core (§2.1); the top 96 px is the spawn lane.
 pub const MIN_X: f32 = 16.0;
 pub const MAX_X: f32 = 584.0;
@@ -58,6 +62,8 @@ pub struct Player {
     pub bank_ticks: i8,
     /// Ticks into the fly-in.
     fly_ticks: u16,
+    /// Ticks until the next regenerated hull segment.
+    regen_ticks: u16,
 }
 
 impl Default for Player {
@@ -85,6 +91,7 @@ impl Player {
             core_radius: CORE_RADIUS,
             bank_ticks: 0,
             fly_ticks: 0,
+            regen_ticks: 0,
         }
     }
 
@@ -132,6 +139,7 @@ impl Player {
             self.bank_ticks -= self.bank_ticks.signum();
             return;
         }
+        self.regenerate();
         let dy = input.down as i32 - input.up as i32;
         if dx != 0 || dy != 0 {
             let speed = if self.focus { FOCUS_SPEED } else { SPEED };
@@ -142,6 +150,20 @@ impl Player {
         self.bank_ticks += (dx as i8 * 10 - self.bank_ticks).signum();
         self.x = self.x.clamp(MIN_X, MAX_X);
         self.y = self.y.clamp(MIN_Y, MAX_Y);
+    }
+
+    /// Restores one hull segment every `REGEN_INTERVAL` ticks once the
+    /// ship has gone `REGEN_DELAY` ticks without a hit.
+    fn regenerate(&mut self) {
+        if self.hull >= self.max_hull {
+            self.regen_ticks = REGEN_DELAY;
+            return;
+        }
+        self.regen_ticks = self.regen_ticks.saturating_sub(1);
+        if self.regen_ticks == 0 {
+            self.hull += 1;
+            self.regen_ticks = REGEN_INTERVAL;
+        }
     }
 
     /// Can be hit: alive and not invulnerable.
@@ -156,6 +178,7 @@ impl Player {
             return false;
         }
         self.hull = self.hull.saturating_sub(1);
+        self.regen_ticks = REGEN_DELAY;
         events.push(GameEvent::PlayerHit {
             x: self.x,
             y: self.y,
@@ -212,17 +235,47 @@ mod tests {
     }
 
     #[test]
-    fn three_hits_kill_and_invulnerability_blocks_hits() {
+    fn max_hull_hits_kill_and_invulnerability_blocks_hits() {
         let mut p = Player::new();
         let mut events = Vec::new();
         assert!(!p.hit(&mut events));
         assert!(!p.hit(&mut events), "invulnerable after a hit");
-        assert_eq!(p.hull, 2);
-        p.invuln = 0;
-        assert!(!p.hit(&mut events));
+        assert_eq!(p.hull, MAX_HULL - 1);
+        for _ in 2..MAX_HULL {
+            p.invuln = 0;
+            assert!(!p.hit(&mut events));
+        }
         p.invuln = 0;
         assert!(p.hit(&mut events));
         assert!(!p.alive);
+    }
+
+    #[test]
+    fn hull_regenerates_after_a_quiet_spell_and_a_hit_resets_it() {
+        let mut p = Player::new();
+        let idle = Input::default();
+        let tick = |p: &mut Player, n: u16| {
+            for _ in 0..n {
+                p.update(&idle, crate::FIXED_DT, &mut Vec::new());
+            }
+        };
+        p.hit(&mut Vec::new());
+        p.invuln = 0;
+        p.hit(&mut Vec::new());
+        assert_eq!(p.hull, MAX_HULL - 2);
+        tick(&mut p, REGEN_DELAY - 1);
+        assert_eq!(p.hull, MAX_HULL - 2, "nothing before the delay");
+        tick(&mut p, 1);
+        assert_eq!(p.hull, MAX_HULL - 1);
+        // A hit restarts the delay.
+        p.invuln = 0;
+        p.hit(&mut Vec::new());
+        tick(&mut p, REGEN_DELAY);
+        assert_eq!(p.hull, MAX_HULL - 1);
+        tick(&mut p, REGEN_INTERVAL);
+        assert_eq!(p.hull, MAX_HULL);
+        tick(&mut p, 10 * REGEN_INTERVAL);
+        assert_eq!(p.hull, MAX_HULL, "never above max");
     }
 
     #[test]

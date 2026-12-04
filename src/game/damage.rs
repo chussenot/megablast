@@ -344,20 +344,20 @@ mod tests {
     }
 
     #[test]
-    fn three_hits_kill_and_bullets_pass_through_invulnerability() {
+    fn max_hull_hits_kill_and_bullets_pass_through_invulnerability() {
         let mut g = in_play();
         bullet_on_core(&mut g);
         idle(&mut g, 1);
-        assert_eq!(g.player.hull, 2);
+        assert_eq!(g.player.hull, player::MAX_HULL - 1);
         assert_eq!(g.hitstop, HIT_HITSTOP);
         // Invulnerable: a bullet on the core passes through and survives.
         idle(&mut g, 10);
         bullet_on_core(&mut g);
         idle(&mut g, 1);
-        assert_eq!(g.player.hull, 2);
+        assert_eq!(g.player.hull, player::MAX_HULL - 1);
         assert_eq!(g.enemy_bullets.len(), 1, "passed through");
         g.enemy_bullets.clear();
-        for _ in 0..2 {
+        for _ in 1..player::MAX_HULL {
             g.player.invuln = 0;
             g.hitstop = 0;
             bullet_on_core(&mut g);

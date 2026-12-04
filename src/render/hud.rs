@@ -333,7 +333,7 @@ pub fn build(ctx: &Ctx, sink: &mut InstanceSink, texts: &mut Vec<TextItem>) {
 
     // Lives and credits.
     h.alpha = group_alpha(reticle, G_RIGHT);
-    for i in 0..s.lives.min(5) {
+    for i in 0..s.lives.min(7) {
         h.quad(
             Instance::new(CHEVRON, [583.0 - i as f32 * 14.0, 20.0], [5.0, 6.0])
                 .param(2.5)
@@ -412,7 +412,8 @@ pub fn build(ctx: &Ctx, sink: &mut InstanceSink, texts: &mut Vec<TextItem>) {
 
     // Hull.
     h.alpha = group_alpha(reticle, G_HULL);
-    let hull = p.hull.min(3);
+    let max_hull = p.max_hull.min(8);
+    let hull = p.hull.min(max_hull);
     let critical = hull == 1;
     h.text(
         TextItem::new(TextLayer::Hud, "HULL", TextStyle::Label, 12.0, 758.0).color(if critical {
@@ -422,7 +423,7 @@ pub fn build(ctx: &Ctx, sink: &mut InstanceSink, texts: &mut Vec<TextItem>) {
         }),
     );
     let hit = last_event_age(ctx, |e| matches!(e, SceneEvent::PlayerHit { .. }));
-    for i in 0..3u8 {
+    for i in 0..max_hull {
         let c = [26.0 + i as f32 * 32.0, 778.5];
         let seg = Instance::new(RECT, c, [14.0, 4.5]);
         if i < hull {

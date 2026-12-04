@@ -213,8 +213,8 @@ impl Game {
         while self.reveal_tally_line() {}
     }
 
-    /// Extra ships at 250,000 and 400,000; at 5 lives, 50,000 instead
-    /// (§11).
+    /// Extra ships at each `EXTENDS` threshold; at `MAX_LIVES`, 50,000
+    /// instead (§11).
     pub(crate) fn check_extends(&mut self) {
         while let Some(&at) = EXTENDS.get(self.extends as usize) {
             if self.score < at {
@@ -248,7 +248,7 @@ impl Game {
 }
 
 /// Extend thresholds (§11).
-pub const EXTENDS: [u32; 2] = [250_000, 400_000];
+pub const EXTENDS: [u32; 5] = [100_000, 250_000, 400_000, 600_000, 800_000];
 
 #[cfg(test)]
 mod tests {
@@ -345,28 +345,29 @@ mod tests {
     }
 
     #[test]
-    fn extends_at_250k_and_400k_then_score_at_five_lives() {
+    fn extends_at_each_threshold_then_score_at_max_lives() {
+        use crate::game::shop::MAX_LIVES;
         let mut g = Game::with_seed(1);
-        g.lives = 4;
-        g.add_score(249_999);
+        g.lives = MAX_LIVES - 2;
+        g.add_score(99_999);
         g.check_extends();
-        assert_eq!(g.lives, 4);
+        assert_eq!(g.lives, MAX_LIVES - 2);
         g.add_score(1);
         g.check_extends();
-        assert_eq!(g.lives, 5);
-        g.add_score(149_999);
+        assert_eq!(g.lives, MAX_LIVES - 1);
+        g.add_score(150_000);
         g.check_extends();
-        assert_eq!(g.lives, 5);
-        assert_eq!(g.score, 399_999, "no second extend yet");
-        g.add_score(1);
+        assert_eq!(g.lives, MAX_LIVES);
+        assert_eq!(g.score, 250_000);
+        g.add_score(150_000);
         g.check_extends();
-        assert_eq!(g.lives, 5, "capped at 5");
+        assert_eq!(g.lives, MAX_LIVES, "capped");
         assert_eq!(g.score, 450_000, "+50,000 instead");
         let n = g
             .events
             .iter()
             .filter(|e| matches!(e, GameEvent::Extend { .. }))
             .count();
-        assert_eq!(n, 2);
+        assert_eq!(n, 3);
     }
 }

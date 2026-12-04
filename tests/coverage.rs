@@ -119,8 +119,8 @@ fn session(seed: u64, bot_seed: u64) -> (Session, u64) {
         focus: true,
         ..IDLE
     };
-    // At T3 a death drops a Power Core; steer onto it. A focused drone
-    // shields the ship.
+    // At T3 a death drops a Power Core; steer onto the first one and leave
+    // later ones to expire. A focused drone shields the ship.
     s.g.loadout.cannon_tier = 3;
     s.g.credits += 400;
     s.g.shop_buy(Item::Drone).unwrap();
@@ -131,7 +131,8 @@ fn session(seed: u64, bot_seed: u64) -> (Session, u64) {
                 .find(|p| p.kind == PickupKind::PowerCore)
                 .map(|p| (p.x, p.y));
         let mut i = afk;
-        if let (Some((x, y)), true) = (core, s.g.player.alive) {
+        let recovered = s.names.contains("PowerCoreRecovered");
+        if let (Some((x, y)), true, false) = (core, s.g.player.alive, recovered) {
             let (px, py) = (s.g.player.x, s.g.player.y);
             (i.left, i.right) = (x < px - 4.0, x > px + 4.0);
             (i.up, i.down) = (y < py - 4.0, y > py + 4.0);

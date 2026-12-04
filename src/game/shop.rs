@@ -46,7 +46,7 @@ pub const MAGNET_PRICES: [u32; 2] = [150, 300];
 pub const CAPACITOR_PRICES: [u32; 2] = [500, 800];
 pub const REPAIR_PRICE: u32 = 120;
 pub const EXTRA_SHIP_PRICES: [u32; 2] = [900, 1300];
-pub const MAX_LIVES: u8 = 5;
+pub const MAX_LIVES: u8 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemView {
