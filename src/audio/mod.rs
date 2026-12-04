@@ -1,7 +1,7 @@
 //! Soundtrack and effects (docs/AUDIO.md). `Audio` is the game's one
 //! handle: it owns the device (if any) and the `Director`, which turns
 //! each tick's state and events into mixer commands and a live-music
-//! `Mood`, played by a `Band` in the device's callback.
+//! `Mood`, played by a `Band` in the callback of Sonomorph's device.
 //!
 //! Without the `audio` feature, `Audio` is a silent stub with the same
 //! interface, so `main.rs` has no `cfg` of its own.
@@ -21,7 +21,7 @@ pub use cue::Cue;
 #[cfg(feature = "audio")]
 pub use director::Director;
 #[cfg(feature = "audio")]
-pub use live::{Band, Loader, Mood};
+pub use live::{Band, Loader, Mood, Msg};
 
 /// Mixer settings: Sonomorph's defaults with room for a busy screen
 /// (the bead's voices >= 48).
@@ -44,7 +44,7 @@ pub fn live_wanted() -> bool {
 pub struct Audio {
     #[cfg(feature = "audio")]
     live: Option<(
-        device::Device,
+        sonomorph::output::Device<Msg>,
         Director,
         Vec<sonomorph::advanced::Command<Cue>>,
     )>,
@@ -59,7 +59,11 @@ impl Audio {
         {
             let muted = std::env::var("MEGABLAST_MUTE").is_ok_and(|v| v == "1");
             let live = (wanted && !muted)
-                .then(|| device::Device::open(live_wanted()))
+                .then(|| {
+                    sonomorph::output::Device::open(|rate| {
+                        guard::Guarded::new(Band::new(rate, live_wanted(), Loader::thread()))
+                    })
+                })
                 .and_then(|r| r.map_err(|e| eprintln!("megablast: audio off: {e}")).ok())
                 .map(|out| (out, Director::default(), Vec::new()));
             Self { live }
@@ -77,112 +81,94 @@ impl Audio {
         if let Some((out, director, commands)) = &mut self.live {
             director.update(game, events, commands);
             for c in commands.drain(..) {
-                out.send(device::Msg::Command(c));
+                out.send(Msg::Command(c));
             }
-            out.send(device::Msg::Mood(director.mood()));
+            out.send(Msg::Mood(director.mood()));
         }
         #[cfg(not(feature = "audio"))]
         let _ = (game, events);
     }
 }
 
-/// The default output device, running a `Band` in its callback.
+/// The band under the CPU guard (docs/AUDIO.md, "Fallbacks"): the device
+/// runs this.
 #[cfg(feature = "audio")]
-mod device {
-    use std::sync::mpsc::{Receiver, Sender};
+mod guard {
     use std::time::Instant;
 
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    use cpal::{FromSample, SampleFormat, SizedSample};
-    use sonomorph::advanced::Command;
+    use sonomorph::output::Mix;
 
-    use super::{Band, Cue, Loader, Mood};
-
-    pub enum Msg {
-        Command(Command<Cue>),
-        Mood(Mood),
-    }
-
-    pub struct Device {
-        // Dropping the stream stops the sound.
-        _stream: cpal::Stream,
-        inbox: Sender<Msg>,
-    }
-
-    impl Device {
-        pub fn open(live: bool) -> Result<Self, String> {
-            let device = cpal::default_host()
-                .default_output_device()
-                .ok_or("no audio output device")?;
-            let supported = device.default_output_config().map_err(|e| e.to_string())?;
-            let config = supported.config();
-            let band = Band::new(config.sample_rate, live, Loader::thread());
-            let (inbox, rx) = std::sync::mpsc::channel();
-            let stream = match supported.sample_format() {
-                SampleFormat::F32 => build::<f32>(&device, &config, band, rx),
-                SampleFormat::I16 => build::<i16>(&device, &config, band, rx),
-                SampleFormat::U16 => build::<u16>(&device, &config, band, rx),
-                SampleFormat::I32 => build::<i32>(&device, &config, band, rx),
-                other => return Err(format!("unsupported sample format {other}")),
-            }?;
-            stream.play().map_err(|e| e.to_string())?;
-            Ok(Self {
-                _stream: stream,
-                inbox,
-            })
-        }
-
-        /// Never blocks; a dead stream drops it.
-        pub fn send(&self, msg: Msg) {
-            let _ = self.inbox.send(msg);
-        }
-    }
+    use super::{Band, Msg};
 
     /// The share of a buffer's duration the callback may spend, averaged
     /// over about fifty buffers, before the themes go pre-rendered.
     const MAX_LOAD: f32 = 0.6;
 
-    fn build<T: SizedSample + FromSample<f32>>(
-        device: &cpal::Device,
-        config: &cpal::StreamConfig,
-        mut band: Band,
-        rx: Receiver<Msg>,
-    ) -> Result<cpal::Stream, String> {
-        let channels = usize::from(config.channels);
-        let rate = config.sample_rate as f32;
-        let mut scratch: Vec<f32> = Vec::new();
-        let mut load = 0.0f32;
-        device
-            .build_output_stream(
-                config,
-                move |data: &mut [T], _| {
-                    while let Ok(msg) = rx.try_recv() {
-                        match msg {
-                            Msg::Command(c) => band.apply(c),
-                            Msg::Mood(m) => band.set_mood(m),
-                        }
-                    }
-                    // Grows once to the device's buffer size.
-                    scratch.resize(data.len(), 0.0);
-                    let start = Instant::now();
-                    band.render(&mut scratch, channels);
-                    let budget = data.len() as f32 / channels.max(1) as f32 / rate;
-                    load += (start.elapsed().as_secs_f32() / budget - load) * 0.02;
-                    if load > MAX_LOAD && band.live_cue().is_some() {
-                        eprintln!(
-                            "megablast: live music took {:.0}% of the audio callback; \
-                             playing the pre-rendered loops",
-                            load * 100.0
-                        );
-                        band.disable_live();
-                    }
-                    for (out, &s) in data.iter_mut().zip(&scratch) {
-                        *out = T::from_sample(s);
-                    }
-                },
-                |err| eprintln!("megablast: audio stream: {err}"),
-                None,
-            )
-            .map_err(|e| e.to_string())
+    /// A `Band` that times its own render against the buffer's duration
+    /// and, past [`MAX_LOAD`], plays every loop pre-rendered from then on.
+    pub struct Guarded {
+        band: Band,
+        load: f32,
+    }
+
+    impl Guarded {
+        pub fn new(band: Band) -> Self {
+            Self { band, load: 0.0 }
+        }
+
+        /// Notes a render of `frames` that took `secs`; true when the
+        /// averaged load has passed the limit.
+        fn overloaded(&mut self, secs: f32, frames: usize) -> bool {
+            let budget = frames as f32 / self.band.rate() as f32;
+            self.load += (secs / budget - self.load) * 0.02;
+            self.load > MAX_LOAD
+        }
+    }
+
+    impl Mix for Guarded {
+        type Command = Msg;
+
+        fn apply(&mut self, msg: Msg) {
+            Mix::apply(&mut self.band, msg);
+        }
+
+        fn render(&mut self, out: &mut [f32], channels: usize) {
+            let start = Instant::now();
+            self.band.render(out, channels);
+            let frames = out.len() / channels.max(1);
+            if self.overloaded(start.elapsed().as_secs_f32(), frames)
+                && self.band.live_cue().is_some()
+            {
+                eprintln!(
+                    "megablast: live music took {:.0}% of the audio callback; \
+                     playing the pre-rendered loops",
+                    self.load * 100.0
+                );
+                self.band.disable_live();
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::audio::Loader;
+
+        #[test]
+        fn the_guard_trips_on_a_sustained_load_not_a_spike() {
+            let mut g = Guarded::new(Band::new(48_000, true, Loader::inline()));
+            // A few buffers at four times real time are a spike, not a
+            // load.
+            for _ in 0..3 {
+                assert!(!g.overloaded(0.04, 480), "{}", g.load);
+            }
+            // Half of real time, for a hundred buffers, stays under.
+            for _ in 0..100 {
+                assert!(!g.overloaded(0.005, 480), "{}", g.load);
+            }
+            // Ninety per cent, sustained, trips it within about fifty.
+            let trips = (0..100).position(|_| g.overloaded(0.009, 480));
+            assert!(trips.is_some_and(|n| n < 60), "{trips:?}");
+        }
     }
 }

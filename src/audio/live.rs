@@ -22,6 +22,7 @@ use sonomorph::advanced::qoa::QoaStream;
 use sonomorph::advanced::{
     Clip, Command, Mixer, MixerConfig, Param, Sound, Studio, Target, TargetKind, BLOCK_FRAMES,
 };
+use sonomorph::output::Mix;
 
 use super::{mixer_config, Cue};
 
@@ -228,6 +229,30 @@ impl Pass {
         self.at += 2;
         self.age += 1;
         (self.carry[self.at - 2], self.carry[self.at - 1])
+    }
+}
+
+/// What the game sends its callback: a mixer command, or the mood for
+/// the live themes.
+pub enum Msg {
+    Command(Command<Cue>),
+    Mood(Mood),
+}
+
+/// The band is the mix Sonomorph's device runs (`output::Device`): the
+/// mixer and the live themes in one callback, under one soft limit.
+impl Mix for Band {
+    type Command = Msg;
+
+    fn apply(&mut self, msg: Msg) {
+        match msg {
+            Msg::Command(c) => Band::apply(self, c),
+            Msg::Mood(m) => self.set_mood(m),
+        }
+    }
+
+    fn render(&mut self, out: &mut [f32], channels: usize) {
+        Band::render(self, out, channels);
     }
 }
 

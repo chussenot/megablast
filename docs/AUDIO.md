@@ -17,8 +17,8 @@ $OUT_DIR/audio/<cue>.qoa        $OUT_DIR/audio/<event>.ulaw  (never committed)
 Cue ──► Director (src/audio/director.rs, pure) ──► Command<Cue> + Mood ──► Band (src/audio/live.rs)
           ▲                                                                   advanced::Mixer
           │                                                                 + live studios (sector1-3, boss)
-          │                                                                   in the cpal callback,
-          │                                                                   or in audiocap's loop
+          │                                                                   in sonomorph::output::Device's
+          │                                                                   callback, or in audiocap's loop
           └── Game state + each tick's stamped GameEvents (src/main.rs, one hook)
 ```
 
@@ -34,11 +34,12 @@ Cue ──► Director (src/audio/director.rs, pure) ──► Command<Cue> + Mo
 - **Decide** (`src/audio/director.rs`). `Director::update(game, events,
   out)` runs once per simulation tick. No device, no clock: unit-tested,
   and the offline capture runs it unchanged.
-- **Play** (`src/audio/mod.rs`). `Audio::open` opens the default device
-  (the game's own cpal stream) running a `Band`: the 48-voice mixer and
-  the live themes in one callback. Any error means silence (one line on
-  stderr). Without the `audio` feature, `Audio` is a silent stub with the
-  same interface.
+- **Play** (`src/audio/mod.rs`). `Audio::open` opens Sonomorph's device
+  (`output::Device`, its `output` feature) on the `Band`, which is the
+  device's `Mix`: the 48-voice mixer and the live themes in one callback,
+  under one soft limit, with the CPU guard around it. Any error means
+  silence (one line on stderr). Without the `audio` feature, `Audio` is a
+  silent stub with the same interface.
 
 ## Music state machine
 
@@ -168,7 +169,8 @@ burst of shots never takes a big moment's voice.
 | `--autoplay` / `MEGABLAST_AUTOPLAY` | silent (playtests must not make noise); `simbot`, `snapshot` and the tests never open a device |
 | `cargo build --no-default-features` | no audio, no render step, no C compiler or ALSA headers |
 
-Linux builds need `libasound2-dev` (cpal) and a C compiler (the studio).
+Linux builds need `libasound2-dev` (Sonomorph's `output`, cpal) and a C
+compiler (the studio).
 
 ## Rebuild and preview
 
