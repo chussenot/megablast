@@ -1,0 +1,263 @@
+score 1
+title The Core (sector 3)
+# B Dorian at 148 bpm, escalating to B and then C# Lydian at the climaxes;
+# 302 beats (2:02), a seamless loop. The galloping bass is the cell.
+# Intro 0 | A1 16 | A2 48 | 7/8 80 | 5/4 122 | breakdown 142 | build 174
+# | climax 190 | climax up a tone 222 | A3 254 | turn 286
+tempo 0 148
+length 302
+loop on
+seed 41
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=-1.3
+# The drum machine 1 dB down: its hats made inter-sample overs.
+ramp drums.gain 0 0.01 -1 -1
+
+# --- Intro (4 bars): tremolo strings and the gallop's pulse, a riser.
+note 0 16 strings_low_trem B2 84
+note 0 16 strings_mid_trem F#3 80
+note 0 8 strings_high_trem D4 76
+note 8 8 strings_high_trem E4 80
+ramp strings_low_trem.gain 0 16 -3 0
+ramp strings_mid_trem.gain 0 16 -3 0
+include bass.inc at=0
+include bass.inc at=4 transpose=-2
+note 0 16 electronic_drone B1 92
+note 8 8 electronic_air 60 92
+ramp electronic_air.cutoff 8 16 -1.5 1.2
+include bass.inc at=8
+include bass.inc at=12 transpose=-2
+include call_tpt.inc at=4
+include call_tpt.inc at=12
+include fill.inc at=12
+note 0 0.3 electronic_pulse B1 112
+note 1 0.3 electronic_pulse B1 96
+note 2 0.3 electronic_pulse B1 112
+note 3 0.3 electronic_pulse B1 96
+note 4 0.3 electronic_pulse B1 112
+note 5 0.3 electronic_pulse B1 96
+note 6 0.3 electronic_pulse B1 112
+note 7 0.3 electronic_pulse B1 96
+note 8 0.3 electronic_pulse B1 112
+note 9 0.3 electronic_pulse B1 96
+note 10 0.3 electronic_pulse B1 112
+note 11 0.3 electronic_pulse B1 96
+
+# --- A1 (8 bars): the drive; the call snatches each other downbeat.
+include groove_a.inc at=16
+include call.inc at=15.75
+include answer_glass.inc at=22
+include call.inc at=31.75 transpose=0
+include answer_glass.inc at=38 transpose=-2
+note 16 16 electronic_drone B1 70
+note 32 16 strings_low E3 70
+note 40 8 strings_low F#3 74
+
+# --- A2 (8 bars): spiccato gallop, trumpets cry the call, glass answers.
+include groove_a.inc at=48
+include spic_a.inc at=48
+include call_tpt.inc at=50
+include answer_glass.inc at=54
+include call_tpt.inc at=58 transpose=3
+include call_tpt.inc at=66
+include answer_glass.inc at=70 transpose=-2
+include call_tpt.inc at=74 transpose=5
+
+# --- 7/8 (12 bars, 2+2+3): D, E, Bm, F#; the call hammered over the odd bar.
+include drums_78.inc at=80
+include bass_78.inc at=80 transpose=3
+include drums_78.inc at=83.5
+include bass_78.inc at=83.5 transpose=3
+include drums_78.inc at=87.0
+include bass_78.inc at=87.0 transpose=5
+include drums_78.inc at=90.5
+include bass_78.inc at=90.5 transpose=5
+include drums_78.inc at=94.0
+include bass_78.inc at=94.0 transpose=0
+include drums_78.inc at=97.5
+include bass_78.inc at=97.5 transpose=0
+include drums_78.inc at=101.0
+include bass_78.inc at=101.0 transpose=7
+include drums_78.inc at=104.5
+include bass_78.inc at=104.5 transpose=7
+include drums_78.inc at=108.0
+include bass_78.inc at=108.0 transpose=3
+include drums_78.inc at=111.5
+include bass_78.inc at=111.5 transpose=5
+include drums_78.inc at=115.0
+include bass_78.inc at=115.0 transpose=7
+include drums_78.inc at=118.5
+include bass_78.inc at=118.5 transpose=7
+include call.inc at=82 transpose=3
+include call.inc at=89 transpose=5
+include call.inc at=96
+include answer_glass.inc at=103 transpose=7
+include call_tpt.inc at=108 transpose=3
+include call_tpt.inc at=111.5 transpose=5
+include call_tpt.inc at=115 transpose=7
+include call_tpt.inc at=118.5 transpose=7
+note 80   7 synth_pad D3 74
+note 80   7 synth_pad A3 70
+note 80   7 synth_pad F#4 66
+note 87   7 synth_pad E3 74
+note 87   7 synth_pad B3 70
+note 87   7 synth_pad G#4 66
+note 94   7 synth_pad B2 74
+note 94   7 synth_pad F#3 70
+note 94   7 synth_pad D4 66
+note 101  7 synth_pad F#3 74
+note 101  7 synth_pad C#4 70
+note 101  7 synth_pad A#4 66
+note 108  3.5 band_stab D4 100
+note 108  3.5 band_stab F#4 100
+note 108  3.5 band_stab A4 100
+note 111.5 3.5 band_stab E4 100
+note 111.5 3.5 band_stab G#4 100
+note 111.5 3.5 band_stab B4 100
+note 115  7 strings_low_trem F#3 90
+note 115  7 strings_mid_trem A#3 86
+note 115  7 strings_high_trem C#5 82
+
+# --- 5/4 (4 bars, 3+2): the gallop stretched; Bm, D, E, F#.
+include drums_54.inc at=122
+include drums_54.inc at=127
+include drums_54.inc at=132
+include drums_54.inc at=137
+include bass_54.inc at=122
+include bass_54.inc at=127 transpose=3
+include bass_54.inc at=132 transpose=5
+include bass_54.inc at=137 transpose=7
+include call.inc at=122
+include call.inc at=127 transpose=3
+include call.inc at=132 transpose=5
+include answer_glass.inc at=137 transpose=2
+note 122 10 strings_low B2 82
+note 122 10 strings_mid F#3 78
+note 132 10 strings_low E3 84
+note 132 10 strings_mid B3 80
+
+# --- Breakdown (8 bars): half time, the core hums; sequence and glass.
+include drums_half.inc at=142
+include drums_half.inc at=146
+include drums_half.inc at=150
+include drums_half.inc at=154
+include drums_half.inc at=158
+include drums_half.inc at=162
+include drums_half.inc at=166
+include fill.inc at=170
+include seq.inc at=142
+include seq.inc at=146 transpose=-2
+include seq.inc at=150 transpose=3
+include seq.inc at=154 transpose=5
+include seq.inc at=158
+include seq.inc at=162 transpose=-2
+include seq.inc at=166 transpose=3
+include seq.inc at=170 transpose=5
+ramp synth_sequence.cutoff 142 150 0 -1.2
+ramp synth_sequence.cutoff 158 174 -1.2 0.3
+note 142 8 synth_bass B1 100
+note 150 4 synth_bass D2 100
+note 154 4 synth_bass E2 100
+note 158 8 synth_bass B1 102
+note 166 4 synth_bass D2 104
+note 170 4 synth_bass E2 108
+note 142 16 synth_pad B2 76
+note 142 16 synth_pad F#3 72
+note 142 16 synth_pad D4 68
+note 142 16 synth_pad G#4 64
+note 158 16 synth_pad D3 76
+note 158 16 synth_pad A3 72
+note 158 16 synth_pad E4 68
+include answer_glass.inc at=144
+include answer_glass.inc at=152 transpose=3
+include call.inc at=160
+include call.inc at=168 transpose=5
+note 142 32 electronic_drone B1 90
+
+# --- Build (4 bars): an F# pedal, the roll, everything rising.
+include bass.inc at=174 transpose=7
+include bass.inc at=178 transpose=7
+include bass.inc at=182 transpose=7
+include bass.inc at=186 transpose=7
+include ../shared/roll.inc at=174
+note 174 16 strings_low_trem F#3 82
+note 174 16 strings_mid_trem C#4 78
+note 174 16 strings_high_trem A#4 76
+note 174 16 timpani_roll F#2 82
+ramp strings_low_trem.gain 174 190 -10 0
+ramp strings_mid_trem.gain 174 190 -10 0
+ramp strings_high_trem.gain 174 190 -10 0
+ramp timpani_roll.gain 174 190 -14 0
+note 182 8 electronic_air 60 96
+ramp electronic_air.cutoff 182 190 -1.5 1.5
+include call_tpt.inc at=182 transpose=7
+include call_tpt.inc at=186 transpose=7
+note 174 0.4 kit_kick A1 118
+note 176 0.4 kit_kick A1 118
+note 178 0.4 kit_kick A1 118
+note 180 0.4 kit_kick A1 118
+note 182 0.4 kit_kick A1 118
+note 183 0.4 kit_kick A1 118
+note 184 0.4 kit_kick A1 118
+note 185 0.4 kit_kick A1 118
+note 186 0.4 kit_kick A1 118
+note 186.5 0.4 kit_kick A1 118
+note 187 0.4 kit_kick A1 118
+note 187.5 0.4 kit_kick A1 118
+note 188 0.4 kit_kick A1 118
+note 188.5 0.4 kit_kick A1 118
+note 189 0.4 kit_kick A1 118
+note 189.5 0.4 kit_kick A1 118
+
+# --- Climax (8 bars): the full statement in B Lydian.
+include climax.inc at=190
+include drums_8.inc at=190
+include spic_a.inc at=190
+
+# --- Climax up a tone (8 bars): C# Lydian, glass on top, the gallop on.
+include climax.inc at=222 transpose=2
+include drums_8.inc at=222
+include seq.inc at=222 transpose=2
+include seq.inc at=226 transpose=4
+include seq.inc at=230 transpose=-1
+include seq.inc at=234 transpose=4
+include seq.inc at=238 transpose=2
+include seq.inc at=242 transpose=4
+include seq.inc at=246 transpose=6
+include seq.inc at=250 transpose=4
+include answer_glass.inc at=224.5 transpose=14
+include answer_glass.inc at=240.5 transpose=14
+
+# --- A3 (8 bars): back to B Dorian; the drive with strings, no lead.
+include groove_a.inc at=254
+include spic_a.inc at=254
+include call_tpt.inc at=256
+include call_tpt.inc at=264 transpose=3
+include call_tpt.inc at=272
+include answer_glass.inc at=278 transpose=-2
+note 254 16 strings_high F#4 72
+note 270 8 strings_high E4 72
+note 278 8 strings_high F#4 74
+
+# --- Turn (4 bars): the band thins to the intro's tremolo.
+include drums_half.inc at=286
+include drums_half.inc at=290
+note 294 0.3 electronic_pulse B1 104
+note 295 0.3 electronic_pulse B1 92
+note 296 0.3 electronic_pulse B1 104
+note 297 0.3 electronic_pulse B1 92
+include bass.inc at=298 transpose=5
+include drums_half.inc at=298
+note 298 0.3 electronic_pulse B1 100
+note 299 0.3 electronic_pulse B1 88
+note 300 0.3 electronic_pulse B1 100
+note 301 0.3 electronic_pulse B1 88
+include bass.inc at=286
+include bass.inc at=290 transpose=-2
+include bass.inc at=294 transpose=3
+note 286 16 strings_low_trem B2 76
+note 286 16 strings_mid_trem F#3 72
+ramp strings_low_trem.gain 286 302 0 -8
+ramp strings_mid_trem.gain 286 302 0 -8
