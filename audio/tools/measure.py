@@ -36,7 +36,7 @@ PROFILE = "--profile" in sys.argv
 def ebur128(path):
     err = subprocess.run(
         ["ffmpeg", "-hide_banner", "-nostats", "-v", "verbose", "-i", str(path), "-af",
-         "ebur128=peak=true:framelog=verbose", "-f", "null", "-"],
+         "apad=whole_dur=1,ebur128=peak=true:framelog=verbose", "-f", "null", "-"],
         capture_output=True, text=True, check=True).stderr
     summary = err[err.rfind("Summary:"):]
     i = float(re.search(r"I:\s+(-?[\d.]+|-inf)", summary).group(1))
@@ -110,9 +110,12 @@ def main(paths):
             target, tol = -17.0, 1.5
             seam_s = "-"
         # Integrated loudness needs 400 ms blocks: a shorter effect is judged
-        # by its loudest momentary block instead.
+        # by its loudest momentary block (padded with silence to 1 s). A blip
+        # too short to reach -17 under the ceiling passes when it is
+        # peak-normalised instead (true peak within 1.5 dB of the ceiling).
         loud = i if length >= 1.0 else mmax
-        if abs(loud - target) > tol:
+        peak_normalised = kind == "sfx" and loud < target - tol and -2.5 <= tp <= TP_MAX
+        if abs(loud - target) > tol and not peak_normalised:
             notes.append(f"loudness {loud:+.1f} vs {target:.0f}±{tol}")
         if tp > TP_MAX:
             notes.append(f"true peak {tp:+.1f}")
@@ -131,7 +134,7 @@ def main(paths):
         rows.append(f"| {kind}/{name} | {int(length // 60)}:{length % 60:05.2f} | "
                     f"{loud:.1f}{'' if length >= 1.0 else ' (M)'} | {tp:.1f} | {seam_s} | "
                     + " / ".join(f"{v:.0f}" for v in b)
-                    + f" | {'PASS' if not notes else 'FAIL: ' + '; '.join(notes)} |")
+                    + f" | {('PASS (peak)' if peak_normalised else 'PASS') if not notes else 'FAIL: ' + '; '.join(notes)} |")
     print("| Cue | Length | LUFS | dBTP | Seam (jump / level) | Bands dB <250/1k/3k/10k/>10k | Verdict |")
     print("|---|---|---|---|---|---|---|")
     print("\n".join(rows))
