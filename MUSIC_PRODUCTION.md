@@ -323,7 +323,8 @@ plays the result (state machine, gains, throttling, offline capture) is in
   **build-dependency** with feature `render-advanced` (compiles the C
   studio; needs a C compiler). The game itself takes `sonomorph` with
   `render-advanced` too (the mixer, and the studio for the live themes,
-  §1.6) and plays both through its own cpal stream.
+  §1.6) and `output`, and plays both through Sonomorph's device, as one
+  `Mix` (docs/AUDIO.md).
 - **API (build.rs).** `sonomorph::advanced::render_score(path, rate) ->
   Result<Render, RenderError>`. `@library/` resolves to the crate's own
   library (`advanced::LIBRARY`); relative includes resolve against each
@@ -351,6 +352,9 @@ plays the result (state machine, gains, throttling, offline capture) is in
 ## 6. Sonomorph proposals
 
 **[PROPOSAL]** Limits met while writing this score; none blocks delivery.
+Sonomorph 0.2.0 shipped P6, P7, P8, P9, P10, P11 and P12, and Megablast
+adopted them (docs/AUDIO.md; the status of each is noted below). P1 to
+P5 and P13 to P15 stay open.
 
 - **P1. A true-peak limiter.** The master limiter is sample-peak: at
   `limit=-1.5` the drum machine's hats and claps still made inter-sample
@@ -372,47 +376,50 @@ plays the result (state machine, gains, throttling, offline capture) is in
   pattern be written straight and swung per section.
 - **P6. Measurement in the renderer.** `sonomorph-render --measure` printing
   integrated LUFS, true peak and the loop seam would remove the ffmpeg and
-  numpy dependency from every consumer's preview script.
+  numpy dependency from every consumer's preview script. *Shipped in
+  0.2.0 (`--measure`); `scripts/render-previews.sh` may move to it.*
 
-Met by the integration (docs/AUDIO.md):
+Met by Sonomorph 0.2.0 and adopted (docs/AUDIO.md):
 
-- **P7. A master volume command.** The mixer has `MusicLevel` but no
-  level for effects, so the game's VOLUME scales each `Play`'s gain: an
-  effect already sounding (a 3.8 s `boss_defeated`) keeps the old level
-  when the player turns VOLUME down. Proposed: `Command::Volume(f32)`
-  applied before the soft limiter.
-- **P8. Voice priority.** Past `voices`, the mixer steals the oldest
-  voice, which is often the stinger or `megablast_fired` under a burst of
-  shots. The game throttles its rapid cues and asks for 48 voices; a
-  `Sound::priority` (steal the lowest, never a `holds_music` sound) or a
-  per-sound instance cap would make that safe by construction.
-- **P9. A render's inputs.** A build script cannot know which files a
-  score reads without parsing its includes, so Megablast hashes every
-  `.inc` in the cue's and the shared directory. A
-  `advanced::score_inputs(path) -> Vec<PathBuf>` (the resolved include
-  tree, library samples excluded) would make the cache key exact.
-- **P10. A device-free `Output` fallback.** Every consumer writes the
-  same "no device, so play nothing" wrapper around `Output::open`; an
-  `Output::open_or_silent()` (commands accepted and dropped) would remove
-  it.
-
-Met by live music (docs/AUDIO.md, "Live music"; bead mb-9yw.9):
-
-- **P11. A live studio that loops.** `Studio::open_live` plays the
-  score's notes once and never loops. Megablast opens a second studio
-  (~120 MB, 0.4-0.6 s) before every seam and overlaps the old pass's
-  6 s tail, which doubles the memory near a seam and needs a loader
-  thread. Proposed: honour `loop on` in a live studio (reschedule the
-  score's notes each pass, carrying the effects' state across the seam,
-  as `render_score`'s warm-up passes do).
+- **P7. A master volume command.** The mixer had `MusicLevel` but no
+  level for effects, so the game's VOLUME scaled each `Play`'s gain: an
+  effect already sounding (a 3.8 s `boss_defeated`) kept the old level
+  when the player turned VOLUME down. *Shipped: `Command::Volume(f32)`,
+  eased, before the soft limiter. The director sends it once per change.*
+- **P8. Voice priority.** Past `voices`, the mixer stole the oldest
+  voice, which was often the stinger or `megablast_fired` under a burst of
+  shots. *Shipped: `Sound::priority` (the lowest rank is stolen, the
+  oldest among equals, a `holds_music` sound last). The stingers,
+  `MegablastFired`, `PlayerDied`, `BossPhaseChanged` and `BossDefeated`
+  rank 1.*
+- **P9. A render's inputs.** A build script could not know which files a
+  score reads without parsing its includes, so Megablast hashed every
+  `.inc` in the cue's and the shared directory. *Shipped:
+  `advanced::Score::open(path)?.inputs()`, the resolved include tree and
+  sample maps; `build.rs` keys its cache on them.*
+- **P10. A device-free `Output` fallback.** Every consumer wrote the
+  same "no device, so play nothing" wrapper around `Output::open`.
+  *Shipped: `Output::open_or_silent` and `Device::open_or_silent`.
+  Megablast keeps its own line, as it also stays closed when muted or
+  in a playtest.*
+- **P11. A live studio that loops.** `Studio::open_live` played the
+  score's notes once and never looped, so Megablast opened a second
+  studio (~120 MB, 0.4-0.6 s) before every seam and overlapped the old
+  pass's 6 s tail. *Shipped: `Studio::open_live_looping` honours
+  `loop on`, replaying the notes each pass with the effects' state
+  carried across the seam, bit-exact with the rendered loop's kept pass.
+  A theme is one studio now.*
 - **P12. One device for the mixer and a live studio.** `Output` and
-  `LiveOutput` each own a cpal stream; `Mix` and `Device` are crate
-  private. Megablast therefore depends on cpal itself and runs its own
-  stream to sum both in one callback. Proposed: `advanced::Output::open_mix`
-  taking any `Mix` (or a `Mixer::add_source(impl FnMut(&mut [f32]))`),
-  and a `Mixer` hook for the music bus so a live studio sits under
-  `MusicLevel`, the duck and the crossfade instead of beside them
-  (Megablast re-applies the mixer's soft limit with `tanh(atanh(y) + x)`).
+  `LiveOutput` each owned a cpal stream and `Mix` and `Device` were crate
+  private, so Megablast depended on cpal itself and ran its own stream.
+  *Shipped: `output::{Mix, Device}` are public; the `Band` is the
+  device's `Mix` and the cpal dependency is gone. The live themes still
+  sit beside the music bus (added under the limiter with
+  `tanh(atanh(y) + x)`, following `MusicLevel` and `Volume` themselves);
+  a music-bus hook for a live source remains open.*
+
+Open (docs/AUDIO.md, "Known limits"):
+
 - **P13. Embedded rigs.** A live studio opens files: the score, its
   includes and the library's samples, by path. A shipped binary on
   another machine has neither (the paths are `CARGO_MANIFEST_DIR`s), so
@@ -421,8 +428,8 @@ Met by live music (docs/AUDIO.md, "Live music"; bead mb-9yw.9):
   write and `include_bytes!`.
 - **P14. Shared samples.** Each studio decodes the library again (the
   orchestra is most of the 120 MB). A `Library` handle opened once and
-  shared (`Arc`) by studios would cut the seam's cost and allow keeping
-  the next cue warm.
+  shared (`Arc`) by studios would cut a theme change's cost and allow
+  keeping the next cue warm.
 - **P15. Measured worst case.** The docs say it: there is no measurement
   of the worst case on an audio thread. Megablast measures its own
   callback (docs/AUDIO.md); a `Studio::cost()` per block would let a

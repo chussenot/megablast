@@ -9,11 +9,11 @@
 //! callback and `audiocap` drive it the same way, so the same commands at
 //! the same frames render the same samples.
 //!
-//! A live studio plays its score's notes once and never loops
-//! (MUSIC_PRODUCTION.md §6), so each pass of a theme is its own studio,
-//! opened ahead of time: at the seam the next pass starts on the exact
-//! frame and the old one rings on under it for [`TAIL_SECS`], which is
-//! what the pre-rendered loop's warm-up pass did.
+//! A theme is one studio, opened to loop (`Studio::open_live_looping`,
+//! Sonomorph 0.2.0): every pass plays the score's notes again with the
+//! effects running on across the seam, as the pre-rendered loop's passes
+//! did, so a theme holds one studio for as long as it plays. A [`Pass`]
+//! is a studio sounding: the theme, or the one fading out under it.
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender};
@@ -22,19 +22,16 @@ use sonomorph::advanced::qoa::QoaStream;
 use sonomorph::advanced::{
     Clip, Command, Mixer, MixerConfig, Param, Sound, Studio, Target, TargetKind, BLOCK_FRAMES,
 };
+use sonomorph::output::Mix;
 
 use super::{mixer_config, Cue};
 
 /// The loops that play live. Each one's score is its own rig.
 pub const LIVE: [Cue; 4] = [Cue::Sector1, Cue::Sector2, Cue::Sector3, Cue::Boss];
 
-/// How long a pass rings on under the next one: the longest reverb tail.
-const TAIL_SECS: f32 = 6.0;
-/// How long before a seam the next pass's studio is opened.
-const PREFETCH_SECS: f32 = 20.0;
-/// Passes sounding at most: a theme, its tail, the theme fading out and
-/// its tail, and room for a quick change. Allocated once.
-const MAX_PASSES: usize = 6;
+/// Passes sounding at most: a theme, the theme fading out under it, and
+/// room for a quick change. Allocated once.
+const MAX_PASSES: usize = 4;
 
 /// What the game asks of the live music, once a tick (`Director::mood`).
 /// Every field is an offset from the score as written; the default is the
@@ -64,15 +61,16 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// Opens `cue`'s score live at `rate`: the slow part (reads the score
-    /// and the library, decodes samples), never on the audio thread.
+    /// Opens `cue`'s score live at `rate`, looping: the slow part (reads
+    /// the score and the library, decodes samples), never on the audio
+    /// thread.
     pub fn open(cue: Cue, rate: u32) -> Result<Self, String> {
         let path = format!(
             "{}/audio/music/{n}/{n}.score",
             env!("CARGO_MANIFEST_DIR"),
             n = cue.name()
         );
-        let studio = Studio::open_live(&path, Some(rate)).map_err(|e| e.to_string())?;
+        let studio = Studio::open_live_looping(&path, Some(rate)).map_err(|e| e.to_string())?;
         let names = studio.names(TargetKind::Instrument);
         let pick = |keep: &dyn Fn(&str) -> bool| -> Vec<Target> {
             (0..names.len())
@@ -184,18 +182,13 @@ impl Loader {
     }
 }
 
-/// One pass of a live theme.
+/// A live theme sounding: its studio, looping, and its fade.
 struct Pass {
-    cue: Cue,
     rig: Rig,
     /// The mood the studio has been given.
     mood: Mood,
     /// Frames rendered.
     age: usize,
-    /// The age at which the next pass starts (`usize::MAX`: never).
-    wrap: usize,
-    /// The age at which it is dropped (`usize::MAX`: not a tail yet).
-    end: usize,
     level: f32,
     target: f32,
     carry: [f32; 2 * BLOCK_FRAMES],
@@ -204,15 +197,12 @@ struct Pass {
 }
 
 impl Pass {
-    fn new(cue: Cue, rig: Rig, wrap: usize, level: f32) -> Self {
+    fn new(rig: Rig) -> Self {
         Self {
-            cue,
             rig,
             mood: Mood::default(),
             age: 0,
-            wrap,
-            end: usize::MAX,
-            level,
+            level: 0.0,
             target: 1.0,
             carry: [0.0; 2 * BLOCK_FRAMES],
             at: 0,
@@ -242,6 +232,30 @@ impl Pass {
     }
 }
 
+/// What the game sends its callback: a mixer command, or the mood for
+/// the live themes.
+pub enum Msg {
+    Command(Command<Cue>),
+    Mood(Mood),
+}
+
+/// The band is the mix Sonomorph's device runs (`output::Device`): the
+/// mixer and the live themes in one callback, under one soft limit.
+impl Mix for Band {
+    type Command = Msg;
+
+    fn apply(&mut self, msg: Msg) {
+        match msg {
+            Msg::Command(c) => Band::apply(self, c),
+            Msg::Mood(m) => self.set_mood(m),
+        }
+    }
+
+    fn render(&mut self, out: &mut [f32], channels: usize) {
+        Band::render(self, out, channels);
+    }
+}
+
 /// The game's output: the effects mixer and the live themes.
 pub struct Band {
     mixer: Mixer<Cue>,
@@ -249,7 +263,8 @@ pub struct Band {
     rate: u32,
     loader: Loader,
     passes: Vec<Pass>,
-    /// A studio opened ahead, for a start or the next seam.
+    /// A studio opened for a theme that has not started yet (it waits
+    /// on a stinger).
     spare: Option<(Cue, Rig)>,
     /// The live theme asked for, waiting on a stinger or its studio.
     wanted: Option<Cue>,
@@ -259,12 +274,13 @@ pub struct Band {
     opening: [bool; LIVE.len()],
     /// Per `LIVE` cue: play the pre-rendered loop instead.
     off: [bool; LIVE.len()],
-    /// Per `LIVE` cue: one pass, in output frames.
-    pass_frames: [usize; LIVE.len()],
     now: usize,
     /// Frame until which a stinger holds the music.
     held_until: usize,
+    /// `MusicLevel` and `Volume` as asked, and where their easing is now:
+    /// the live passes follow them as the mixer's music does.
     level: f32,
+    volume: f32,
     level_now: f32,
     mood: Mood,
 }
@@ -282,14 +298,6 @@ impl Band {
     /// pre-rendered one, exactly as before live music.
     pub fn new(rate: u32, live: bool, loader: Loader) -> Self {
         let config = mixer_config();
-        let pass_frames = LIVE.map(|cue| match cue.clip() {
-            Clip::Qoa(bytes) => QoaStream::new(bytes)
-                .map(|q| {
-                    (u64::from(q.len()) * u64::from(rate) / u64::from(q.sample_rate())) as usize
-                })
-                .unwrap_or(0),
-            Clip::MuLaw(_) => 0,
-        });
         Self {
             mixer: Mixer::with_config(config, rate),
             config,
@@ -300,11 +308,11 @@ impl Band {
             wanted: None,
             current: None,
             opening: [false; LIVE.len()],
-            off: pass_frames.map(|f| !live || f == 0),
-            pass_frames,
+            off: [!live; LIVE.len()],
             now: 0,
             held_until: 0,
             level: 1.0,
+            volume: 1.0,
             level_now: 1.0,
             mood: Mood::default(),
         }
@@ -328,6 +336,7 @@ impl Band {
         match command {
             Command::Music(next) => return self.music(next),
             Command::MusicLevel(level) => self.level = level.clamp(0.0, 1.0),
+            Command::Volume(volume) => self.volume = volume.clamp(0.0, 1.0),
             Command::Play { sound, .. } if sound.holds_music() => {
                 self.held_until = self.held_until.max(self.now + self.frames_of(sound));
             }
@@ -435,8 +444,7 @@ impl Band {
         }
         if let Some(cue) = self.wanted.filter(|_| self.now >= self.held_until) {
             if let Some(rig) = self.take_spare(cue) {
-                let wrap = self.pass_frames[live_index(cue).unwrap_or(0)];
-                self.push(Pass::new(cue, rig, wrap, 0.0));
+                self.push(Pass::new(rig));
                 self.wanted = None;
                 self.current = Some(cue);
             }
@@ -461,32 +469,6 @@ impl Band {
         self.passes.push(pass);
     }
 
-    /// Starts the next pass of every pass at its seam (or as soon as its
-    /// studio is there, if it was late).
-    fn wraps(&mut self) {
-        let tail = (TAIL_SECS * self.rate as f32) as usize;
-        for i in 0..self.passes.len() {
-            let p = &mut self.passes[i];
-            if p.age < p.wrap {
-                continue;
-            }
-            if self.current != Some(p.cue) {
-                p.wrap = usize::MAX;
-                p.end = p.age + tail;
-                continue;
-            }
-            let cue = p.cue;
-            if let Some(rig) = self.take_spare(cue) {
-                let p = &mut self.passes[i];
-                p.wrap = usize::MAX;
-                p.end = p.age + tail;
-                let level = p.level;
-                let frames = self.pass_frames[live_index(cue).unwrap_or(0)];
-                self.push(Pass::new(cue, rig, frames, level));
-            }
-        }
-    }
-
     /// Fills `out` (interleaved, `channels` per frame) and advances.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
         self.mixer.render(out, channels);
@@ -509,63 +491,44 @@ impl Band {
         let MixerConfig {
             music_gain, master, ..
         } = self.config;
-        let mut done = 0;
-        while done < frames {
-            self.wraps();
-            let seg = self
-                .passes
-                .iter()
-                .filter(|p| p.wrap > p.age)
-                .map(|p| p.wrap - p.age)
-                .fold(frames - done, usize::min);
-            for frame in out[done * channels..(done + seg) * channels].chunks_mut(channels) {
-                self.level_now += (self.level - self.level_now) * ease;
-                let (mut left, mut right) = (0.0f32, 0.0f32);
-                for p in &mut self.passes {
-                    p.level = if p.level < p.target {
-                        (p.level + fade).min(p.target)
-                    } else {
-                        (p.level - fade).max(p.target)
-                    };
-                    let gain = crossfade_gain(p.level);
-                    let (l, r) = p.next();
-                    left += l * gain;
-                    right += r * gain;
-                }
-                let k = music_gain * self.level_now * master;
-                // The mixer's output is tanh(master * its sum): adding under
-                // the tanh keeps one soft limit over music and effects.
-                let add = |y: &mut f32, x: f32| {
-                    *y = (y.clamp(-0.999_999, 0.999_999).atanh() + x * k).tanh()
+        for frame in out[..frames * channels].chunks_mut(channels) {
+            self.level_now += (self.level * self.volume - self.level_now) * ease;
+            let (mut left, mut right) = (0.0f32, 0.0f32);
+            for p in &mut self.passes {
+                p.level = if p.level < p.target {
+                    (p.level + fade).min(p.target)
+                } else {
+                    (p.level - fade).max(p.target)
                 };
-                match frame {
-                    [mono] => add(mono, (left + right) * 0.5),
-                    [a, b, ..] => {
-                        add(a, left);
-                        add(b, right);
-                    }
-                    [] => {}
-                }
+                let gain = crossfade_gain(p.level);
+                let (l, r) = p.next();
+                left += l * gain;
+                right += r * gain;
             }
-            done += seg;
+            let k = music_gain * self.level_now * master;
+            // The mixer's output is tanh(master * its sum): adding under
+            // the tanh keeps one soft limit over music and effects.
+            let add =
+                |y: &mut f32, x: f32| *y = (y.clamp(-0.999_999, 0.999_999).atanh() + x * k).tanh();
+            match frame {
+                [mono] => add(mono, (left + right) * 0.5),
+                [a, b, ..] => {
+                    add(a, left);
+                    add(b, right);
+                }
+                [] => {}
+            }
         }
+        // A pass that has faded out is done; its studio is freed off the
+        // audio thread.
         let mut i = 0;
         while i < self.passes.len() {
             let p = &self.passes[i];
-            if p.age >= p.end || (p.target == 0.0 && p.level == 0.0) {
+            if p.target == 0.0 && p.level == 0.0 {
                 let p = self.passes.remove(i);
                 self.loader.retire(p.rig);
             } else {
                 i += 1;
-            }
-        }
-        if let Some(p) = self
-            .passes
-            .iter()
-            .find(|p| Some(p.cue) == self.current && p.end == usize::MAX)
-        {
-            if p.wrap.saturating_sub(p.age) < (PREFETCH_SECS * self.rate as f32) as usize {
-                self.fetch(p.cue);
             }
         }
         self.now += frames;
@@ -614,20 +577,24 @@ mod tests {
         assert!(rms(&diff) > 0.1 * rms(&a), "a key change is heard");
     }
 
+    /// A theme is one studio that loops: its pass is the pre-rendered
+    /// loop's length to the frame, and no second studio is ever opened
+    /// for a seam.
     #[test]
-    fn the_seam_starts_the_next_pass_on_its_frame() {
+    fn a_theme_is_one_looping_studio_the_length_of_its_loop() {
         let mut band = Band::new(RATE, true, Loader::inline());
-        // A short pass, to reach the seam in a test.
-        band.pass_frames[3] = RATE as usize;
         band.apply(Command::Music(Some(Cue::Boss)));
         run(&mut band, 1.5);
-        assert_eq!(
-            band.passes.len(),
-            2,
-            "the first pass rings on under the second"
-        );
-        assert_eq!(band.passes[1].age + RATE as usize, band.passes[0].age);
-        assert_eq!(band.passes[0].wrap, usize::MAX);
+        assert_eq!(band.passes.len(), 1);
+        let studio = &band.passes[0].rig.studio;
+        assert!(studio.is_loop());
+        let Clip::Qoa(bytes) = Cue::Boss.clip() else {
+            panic!("the boss theme is QOA")
+        };
+        let qoa = QoaStream::new(bytes).expect("decodes");
+        assert_eq!(qoa.sample_rate(), RATE);
+        assert_eq!(studio.length(), qoa.len() as usize);
+        assert!(band.spare.is_none(), "nothing opened ahead");
     }
 
     #[test]

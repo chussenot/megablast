@@ -10,7 +10,7 @@ default-run = "megablast"
 # Soundtrack and effects (docs/AUDIO.md). `--no-default-features` builds a
 # silent game with no render step and no ALSA/C toolchain needed.
 default = ["audio"]
-audio = ["dep:sonomorph", "dep:cpal"]
+audio = ["dep:sonomorph"]
 
 [dependencies]
 bytemuck = "1.25.2"
@@ -18,26 +18,21 @@ glyphon = "0.12.0"
 wgpu = "30.0.0"
 winit = "0.30.13"
 
-# Sonomorph, pinned by rev. The build script renders with the studio
-# (`render-advanced`, a C compiler); the game links the mixer and the
-# studio too, to play the sector and boss themes live (docs/AUDIO.md,
-# "Live music"). The device is the game's own cpal stream (ALSA headers on
-# Linux), so the mixer and the live studio share one callback: Sonomorph's
-# `Output` and `LiveOutput` each own a stream (MUSIC_PRODUCTION.md §6).
+# Sonomorph 0.2.0 (tag `0.2.0`), pinned by rev. The build script renders
+# with the studio (`render-advanced`, a C compiler); the game links the
+# mixer and the studio too, to play the sector and boss themes live
+# (docs/AUDIO.md, "Live music"), and plays on Sonomorph's device
+# (`output`: cpal, so ALSA headers on Linux) running the game's own mix,
+# the mixer and the live themes in one callback.
 [dependencies.sonomorph]
 git = "https://github.com/chussenot/sonomorph.git"
-rev = "c6445476101f2bf646b9e4d9ef73eccb183b7c0d"
-features = ["render-advanced"]
-optional = true
-
-# The version Sonomorph's `output` feature uses (Cargo.lock).
-[dependencies.cpal]
-version = "0.17.3"
+rev = "1af8a1176c5184346b64722b76a4300e8e318b71"
+features = ["render-advanced", "output"]
 optional = true
 
 [build-dependencies.sonomorph]
 git = "https://github.com/chussenot/sonomorph.git"
-rev = "c6445476101f2bf646b9e4d9ef73eccb183b7c0d"
+rev = "1af8a1176c5184346b64722b76a4300e8e318b71"
 features = ["render-advanced"]
 optional = true
 

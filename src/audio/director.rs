@@ -20,6 +20,8 @@ pub struct Director {
     music: Option<Cue>,
     /// The `MusicLevel` last sent (NaN: none yet).
     level: f32,
+    /// The `Volume` last sent (NaN: none yet).
+    volume: f32,
     /// Tick each cue last played, for throttling.
     last_played: Vec<u64>,
     mood: Mood,
@@ -31,6 +33,7 @@ impl Default for Director {
             tick: 0,
             music: None,
             level: f32::NAN,
+            volume: f32::NAN,
             last_played: vec![0; Cue::ALL.len()],
             mood: Mood::default(),
         }
@@ -47,7 +50,14 @@ impl Director {
         out: &mut Vec<Command<Cue>>,
     ) {
         self.tick += 1;
+        // VOLUME is the mixer's own level (Sonomorph's `Volume`, applied
+        // before its soft limiter): sent once per change, it scales every
+        // sound at once, the effects already sounding included.
         let volume = volume_gain(game.volume);
+        if volume != self.volume {
+            out.push(Command::Volume(volume));
+            self.volume = volume;
+        }
         for (_, e) in events {
             let Some((cue, gain, x)) = effect(e) else {
                 continue;
@@ -59,7 +69,7 @@ impl Director {
             *last = self.tick;
             out.push(Command::Play {
                 sound: cue,
-                gain: gain * volume,
+                gain,
                 pan: x.map_or(0.0, pan),
                 pitch: 1.0,
                 duck: 0.0,
@@ -77,12 +87,11 @@ impl Director {
                 self.music = next;
             }
         }
-        let paused = if game.state == GameState::Paused {
+        let level = if game.state == GameState::Paused {
             PAUSE_LEVEL
         } else {
             1.0
         };
-        let level = volume * paused;
         if level != self.level {
             out.push(Command::MusicLevel(level));
             self.level = level;
@@ -384,13 +393,18 @@ mod tests {
     }
 
     #[test]
-    fn pause_ducks_the_music_and_volume_scales_everything() {
+    fn pause_ducks_the_music_and_volume_is_one_command() {
         let mut game = Game::with_seed(1);
         game.volume = 10;
         let mut d = Director::default();
         let mut out = Vec::new();
         game.state = GameState::Playing(PlayPhase::Waves);
         d.update(&game, &[], &mut out);
+        assert_eq!(
+            out[0],
+            Command::Volume(1.0),
+            "sent before anything: {out:?}"
+        );
         assert!(out.contains(&Command::MusicLevel(1.0)));
         out.clear();
 
@@ -399,19 +413,21 @@ mod tests {
         assert_eq!(out, [Command::MusicLevel(PAUSE_LEVEL)], "loop kept, ducked");
         out.clear();
 
+        // VOLUME scales everything at the mixer: the effect keeps its own
+        // gain and the music level stays the pause's.
         game.volume = 5;
         d.update(&game, &[(0, GameEvent::Resumed)], &mut out);
         assert_eq!(
             out,
             [
+                Command::Volume(0.25),
                 Command::Play {
                     sound: Cue::Resumed,
-                    gain: 0.7 * 0.25,
+                    gain: 0.7,
                     pan: 0.0,
                     pitch: 1.0,
                     duck: 0.0
                 },
-                Command::MusicLevel(0.25 * PAUSE_LEVEL)
             ]
         );
         assert_eq!(volume_gain(0), 0.0);
@@ -424,7 +440,9 @@ mod tests {
         let mut d = Director::default();
         let mut out = Vec::new();
         d.update(&game, &[shot(0.0), shot(600.0)], &mut out);
-        let Some(Command::Play { pan, gain, .. }) = out.first() else {
+        let Some(Command::Play { pan, gain, .. }) =
+            out.iter().find(|c| matches!(c, Command::Play { .. }))
+        else {
             panic!("{out:?}")
         };
         assert_eq!(*pan, -0.6);
@@ -474,5 +492,22 @@ mod tests {
             );
             assert_eq!(cue.holds_music(), stinger, "{cue:?}");
         }
+    }
+
+    #[test]
+    fn the_big_moments_outrank_the_rapid_cues() {
+        use sonomorph::advanced::Sound;
+        for &cue in Cue::ALL {
+            let big = cue.holds_music()
+                || matches!(
+                    cue,
+                    Cue::MegablastFired
+                        | Cue::PlayerDied
+                        | Cue::BossPhaseChanged
+                        | Cue::BossDefeated
+                );
+            assert_eq!(cue.priority(), u8::from(big), "{cue:?}");
+        }
+        assert_eq!(Cue::ShotCannon.priority(), 0);
     }
 }
