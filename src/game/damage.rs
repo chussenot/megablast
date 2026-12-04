@@ -163,10 +163,16 @@ impl Game {
                 i += 1;
             }
         }
-        touched |= self
-            .boss
-            .as_ref()
-            .is_some_and(|b| collide::circle_circle(b.x, b.y, b.radius, px, py, r));
+        touched |= self.boss.as_ref().is_some_and(|b| {
+            collide::circle_circle(b.x, b.y, b.radius, px, py, r)
+                || b.parts
+                    .iter()
+                    .any(|p| p.alive && collide::circle_circle(p.x, p.y, p.radius, px, py, r))
+                || b.hull
+                    .iter()
+                    .any(|c| collide::circle_capsule(px, py, r, c.ax, c.ay, c.bx, c.by, c.r))
+        });
+        touched |= self.beam_touches_player();
         if touched {
             self.hit_player();
         }

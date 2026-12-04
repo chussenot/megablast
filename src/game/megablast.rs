@@ -176,6 +176,7 @@ impl Game {
             for b in std::mem::take(&mut self.beams) {
                 self.events.push(GameEvent::BeamEnded { id: b.id });
             }
+            self.beam_active.clear();
         }
         if gone.is_empty() {
             return;

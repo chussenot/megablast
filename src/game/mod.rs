@@ -259,6 +259,8 @@ pub struct Game {
     megablast_latch: bool,
     /// Colliders the current shockwave already hit (enemy ids, boss ids).
     pub(crate) megablast_hit: Vec<u32>,
+    /// Active-phase length of each live beam, by id.
+    pub(crate) beam_active: Vec<(u32, u16)>,
 }
 
 impl Default for Game {
@@ -337,6 +339,7 @@ impl Game {
             stats: scoring::SectorStats::default(),
             megablast_latch: false,
             megablast_hit: Vec::new(),
+            beam_active: Vec::new(),
         }
     }
 
@@ -473,6 +476,10 @@ impl Game {
             boss.legacy_update(&mut self.enemy_bullets, target, &mut self.events);
         }
         enemies::advance_bullets(&mut self.enemy_bullets, dt);
+        if !frozen {
+            self.tick_beams();
+            self.tick_heavies();
+        }
         self.enemy_bullets
             .retain(|b| inside(b.x, b.y, BULLET_CULL_MARGIN + b.radius) && b.age < BULLET_LIFETIME);
         self.advance_pickups(dt);
@@ -512,6 +519,7 @@ impl Game {
         }
         self.collect_pickups();
         self.tick_chain();
+        self.rebuild_telegraph_prims();
         self.check_boss_defeated();
         self.tick_boss_defeated();
         self.raise_high_score();
@@ -541,6 +549,7 @@ impl Game {
         self.enemies.clear();
         self.enemy_bullets.clear();
         self.beams.clear();
+        self.beam_active.clear();
         self.player_shots.clear();
         self.pickups.clear();
         self.edge_warnings.clear();

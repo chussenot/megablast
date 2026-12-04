@@ -14,6 +14,34 @@ pub fn circle_circle(x1: f32, y1: f32, r1: f32, x2: f32, y2: f32, r2: f32) -> bo
     dx * dx + dy * dy <= r * r
 }
 
+/// Distance from (px, py) to the segment a-b.
+pub fn point_segment_distance(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let (dx, dy) = (bx - ax, by - ay);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (px - (ax + t * dx)).hypot(py - (ay + t * dy))
+}
+
+/// A circle against a capsule (segment a-b grown by `cr`): boss hull
+/// capsules and line beams (§10).
+#[allow(clippy::too_many_arguments)]
+pub fn circle_capsule(
+    cx: f32,
+    cy: f32,
+    r: f32,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+    cr: f32,
+) -> bool {
+    point_segment_distance(cx, cy, ax, ay, bx, by) <= r + cr
+}
+
 /// `(rx, ry)` is the rect's top-left corner, `(rw, rh)` its width/height.
 ///
 /// Not called from live gameplay yet -- every hitbox in this build is a
@@ -90,6 +118,18 @@ mod tests {
     #[test]
     fn circle_circle_separate() {
         assert!(!circle_circle(0.0, 0.0, 3.0, 20.0, 0.0, 3.0));
+    }
+
+    #[test]
+    fn circle_capsule_hits_along_the_segment_and_at_the_caps() {
+        assert!(circle_capsule(50.0, 7.0, 3.0, 0.0, 0.0, 100.0, 0.0, 4.0));
+        assert!(!circle_capsule(50.0, 8.0, 3.0, 0.0, 0.0, 100.0, 0.0, 4.0));
+        assert!(circle_capsule(105.0, 0.0, 3.0, 0.0, 0.0, 100.0, 0.0, 4.0));
+        assert!(!circle_capsule(108.0, 0.0, 3.0, 0.0, 0.0, 100.0, 0.0, 4.0));
+        assert!(
+            circle_capsule(0.0, 0.0, 1.0, 5.0, 5.0, 5.0, 5.0, 7.0),
+            "degenerate"
+        );
     }
 
     #[test]

@@ -82,6 +82,20 @@ pickups 400, beams 8.
    the Power Core is a `Pickup { kind: PowerCore, value: dropped tier,
    ticks_left }`.
 
+10. `Game.telegraph_prims` is rebuilt every Playing tick from every live
+    enemy, boss-core and part telegraph and every beam in its telegraph
+    state. Conventions: `AimLine`/`Fan` → one `Line` per bullet from the
+    emitter, 140 px long; `Ring` → one radial `Tick` per bullet just
+    outside the body; `Gap` → a `Bracket` from `a` to `b` across the gap;
+    `Rows` → one `Tick` per bullet column; `Flash`/`Glow` → an `Arc` with
+    `a` = centre and `b` = a point on its radius; a pillar telegraph → a
+    `Bracket` whose `a`/`b` are opposite corners of the column; a line
+    beam telegraph → a `Line` along the beam. `progress` is 0..1.
+11. Pattern primitive constants live in `game::patterns::defs`
+    (`pub`), with `pattern_min_gap`, `wall_gap`, `core_window`; the Heavy
+    burst is `bullets::HEAVY_BURST_COUNT/SPEED`, the beam fade
+    `bullets::BEAM_FADE_TICKS`.
+
 ## Persistence (`main.rs`)
 
 `<data dir>/megablast/save.txt`: high score, volume, effects (0/1), one

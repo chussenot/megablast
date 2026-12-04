@@ -830,9 +830,7 @@ fn release(e: &mut Enemy, w: &mut World) {
 
 pub fn advance_bullets(bullets: &mut [super::Bullet], dt: f32) {
     for b in bullets.iter_mut() {
-        b.x += b.vx * dt;
-        b.y += b.vy * dt;
-        b.age = b.age.saturating_add(1);
+        b.advance(dt);
     }
 }
 
