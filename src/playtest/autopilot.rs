@@ -987,13 +987,13 @@ mod tests {
             ));
         }
         let mut bot = Autopilot::new(3, Skill::Expert);
-        let hp = game.player.hp;
+        let hp = game.player.hull;
         for _ in 0..240 {
             let input = bot.input(&game);
             game.tick(&input, FIXED_DT);
         }
         assert_eq!(
-            game.player.hp, hp,
+            game.player.hull, hp,
             "expert bot was hit by a slow bullet column"
         );
     }

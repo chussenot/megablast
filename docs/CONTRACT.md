@@ -42,7 +42,7 @@ sub-states included (`Playing(Waves)` → `Playing(BossWarning)` …).
 | `GameState::in_sector()` | `game` | `SectorIntro` or any `Playing(_)` |
 | `Input` | `game` | `up down left right fire focus megablast pause confirm back`; `to_bits/from_bits` (u16), `ALL_HELD` |
 | `Game` | `game` | every §14 field, plus `effects_reduced`, `drones`, `megablast`, `chain`, `enemies`, `enemy_bullets`, `beams`, `player_shots`, `pickups`, `boss`, `shop`, `telegraph_prims`, `telemetry` |
-| `Player` | `game::player` | §14 fields + `bank_ticks: i8` (§14.2 #11) |
+| `Player` | `game::player` | §14 fields + `bank_ticks: i8` (§14.2 #11); hitbox `CORE_RADIUS` 3, `PLAYER_RADIUS` 12 is the visual half-size |
 | `Loadout` | `game::weapons` | `cannon_tier, wing_lv, tail_lv, magnet_lv, capacitor_lv, drones_owned` |
 | `Drone` | `game::weapons` | §14 fields |
 | `Megablast`, `Shockwave`, `Chain` | `game::megablast` | §14 fields |
@@ -77,6 +77,10 @@ pickups 400, beams 8.
    `GAME_OVER_TICKS`, `SHOP_LOCKOUT_TICKS`, `SELL_HOLD_TICKS`, …).
    `Game.menu` is `None` during the 240-tick GameOver sequence, then the
    GameOver menu with the cursor on RETRY.
+
+9. Hull hits, death, respawn and the Power Core live in `game::damage`;
+   the Power Core is a `Pickup { kind: PowerCore, value: dropped tier,
+   ticks_left }`.
 
 ## Persistence (`main.rs`)
 

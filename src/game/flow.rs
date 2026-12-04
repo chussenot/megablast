@@ -2,6 +2,7 @@
 //! title, pause, game over, victory, sector intro/clear, shop and runs.
 
 use super::menu::ConfirmPrompt;
+use super::player;
 use super::{shop, waves, Game, GameState, Input, Item, MenuItem, MenuKind, MenuView, PlayPhase};
 use crate::events::GameEvent;
 use crate::levels;
@@ -101,6 +102,9 @@ impl Game {
         self.scheduler = waves::Scheduler::new(script);
         self.reset_arena();
         self.controls_card = n == 1;
+        self.hitstop = 0;
+        self.player
+            .start_fly_in(player::FLY_IN_TICKS, player::InvulnCause::Intro);
         self.events.push(GameEvent::SectorStarted { sector: n });
         self.set_state(GameState::SectorIntro);
     }

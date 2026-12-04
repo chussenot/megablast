@@ -38,7 +38,7 @@ pub enum Scenario {
     /// game with a boss spawned directly.
     Boss,
     /// Play until Game Over (anchor; use `--skill novice` for a natural
-    /// one). Fallback: a fresh game on its last life at 10 HP with the
+    /// one). Fallback: a fresh game on its last life on its last hull segment with the
     /// ship left idle until it dies; if even that times out, the state is
     /// set to GameOver directly.
     GameOver,
@@ -295,9 +295,9 @@ impl Director {
             Scenario::GameOver => {
                 game.state = GameState::Playing(PlayPhase::Waves);
                 game.lives = 1;
-                game.player.hp = 10.0;
+                game.player.hull = 1;
                 self.idle = true;
-                "fresh game on its last life at 10 HP, ship left idle until hit"
+                "fresh game on its last life on its last hull segment, ship left idle until hit"
             }
             Scenario::Victory => {
                 game.state = GameState::Shop;

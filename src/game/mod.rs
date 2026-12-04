@@ -7,6 +7,7 @@
 
 pub mod boss;
 pub mod bullets;
+pub mod damage;
 pub mod enemies;
 pub mod flow;
 pub mod megablast;
@@ -43,7 +44,6 @@ pub use weapons::{Drone, Loadout, Shot, Weapon};
 pub const PLAYFIELD_WIDTH: f32 = 600.0;
 pub const PLAYFIELD_HEIGHT: f32 = 800.0;
 
-const CONTACT_DAMAGE: f32 = 25.0;
 /// Shots are culled outside [−16, 616]×[−16, 816] (§3).
 const SHOT_CULL_MARGIN: f32 = 16.0;
 /// Bullets are culled 24 px + r outside the field, or after 12 s (§8 rule 8).
@@ -59,7 +59,6 @@ const PICKUP_LOST_Y: f32 = 820.0;
 const VACUUM_SPEED: f32 = 900.0;
 /// BossDefeated lingers this long after the explosion chain.
 const DEFEAT_LINGER_TICKS: u32 = 120;
-const BULLET_DAMAGE: f32 = 10.0;
 const STARTING_LIVES: u8 = 3;
 pub const DEFAULT_VOLUME: u8 = 8;
 
@@ -240,6 +239,10 @@ pub struct Game {
     pub resume_freeze: u8,
 
     prev_input: Input,
+    /// Deaths this run (Power Core heading, §2.3).
+    deaths: u32,
+    /// One bit per `Hint` already shown this run.
+    hints_shown: u8,
     /// Set by a state change: the next tick keeps `prev_input` = ALL_HELD.
     mask_input: bool,
     /// Held ticks per direction, for menu key repeat.
@@ -316,6 +319,8 @@ impl Game {
             telemetry: Telemetry::default(),
             resume_freeze: 0,
             prev_input: Input::ALL_HELD,
+            deaths: 0,
+            hints_shown: 0,
             mask_input: false,
             repeat: [0; 4],
             resume_to: (GameState::Title, 0),
@@ -333,7 +338,7 @@ impl Game {
         b(input) && !b(&self.prev_input)
     }
 
-    fn next_id(&mut self) -> u32 {
+    pub(crate) fn next_id(&mut self) -> u32 {
         self.next_id += 1;
         self.next_id
     }
@@ -379,6 +384,10 @@ impl Game {
                 self.state_ticks -= 1;
             }
             GameState::SectorIntro | GameState::Playing(_) if pause => self.pause(),
+            GameState::SectorIntro | GameState::Playing(_) if self.hitstop > 0 => {
+                self.hitstop -= 1;
+                self.state_ticks -= 1;
+            }
             GameState::SectorIntro | GameState::Playing(_) => {
                 self.tick_playing(input, dt);
                 self.tick_intro_timer();
@@ -407,13 +416,21 @@ impl Game {
             self.events
                 .push(GameEvent::FiringChanged { on: input.fire });
         }
-        self.player.update(input, dt);
+        self.player.update(input, dt, &mut self.events);
+        self.tick_respawn();
+        if let Some((_, t)) = &mut self.hint {
+            *t -= 1;
+            if *t == 0 {
+                self.hint = None;
+            }
+        }
+        let fire = input.fire && self.player.alive;
         weapons::update(
             &mut self.loadout,
             &mut self.player_shots,
             self.player.x,
             self.player.y,
-            input.fire,
+            fire,
             dt,
             &mut self.events,
         );
@@ -494,6 +511,7 @@ impl Game {
     fn advance_pickups(&mut self, dt: f32) {
         let vacuum = self.state == GameState::Playing(PlayPhase::BossDefeated);
         let (px, py) = (self.player.x, self.player.y);
+        let mut expired = Vec::new();
         for p in &mut self.pickups {
             p.prev_x = p.x;
             p.prev_y = p.y;
@@ -507,12 +525,20 @@ impl Game {
                 let step = (VACUUM_SPEED * dt).min(d);
                 p.x += dx / d * step;
                 p.y += dy / d * step;
+            } else if p.kind == PickupKind::PowerCore {
+                if !Game::advance_power_core(p, dt) {
+                    expired.push((p.x, p.y));
+                }
             } else {
                 p.x += p.vx * dt;
                 p.y += p.vy * dt;
             }
         }
-        self.pickups.retain(|p| p.y <= PICKUP_LOST_Y);
+        self.pickups
+            .retain(|p| p.y <= PICKUP_LOST_Y && p.ticks_left > 0);
+        for (x, y) in expired {
+            self.events.push(GameEvent::PowerCoreExpired { x, y });
+        }
     }
 
     /// Clears everything a sector leaves behind and rewinds the scroll
@@ -561,31 +587,8 @@ impl Game {
             }
         }
 
-        // Enemy bullets vs the player (legacy: a drone soaks one bullet).
-        let (px, py) = (self.player.x, self.player.y);
-        for bi in (0..self.enemy_bullets.len()).rev() {
-            let b = self.enemy_bullets[bi];
-            if collide::circle_circle(b.x, b.y, b.radius, px, py, player::PLAYER_RADIUS) {
-                self.enemy_bullets.remove(bi);
-                if self.loadout.drones_owned > 0 {
-                    self.loadout.drones_owned -= 1;
-                    self.sync_loadout();
-                } else {
-                    self.hit_player(BULLET_DAMAGE);
-                }
-            }
-        }
-
-        let contact = self
-            .enemies
-            .iter()
-            .any(|e| collide::circle_circle(e.x, e.y, e.radius, px, py, player::PLAYER_RADIUS))
-            || self.boss.as_ref().is_some_and(|b| {
-                collide::circle_circle(b.x, b.y, b.radius, px, py, player::PLAYER_RADIUS)
-            });
-        if contact {
-            self.hit_player(CONTACT_DAMAGE);
-        }
+        self.resolve_bullet_hits();
+        self.resolve_contact();
     }
 
     fn damage_enemy(&mut self, i: usize, dmg: f32) {
@@ -628,40 +631,29 @@ impl Game {
         }
     }
 
-    fn hit_player(&mut self, dmg: f32) {
-        if !self.player.hit(dmg, &mut self.events) {
+    fn collect_pickups(&mut self) {
+        if !self.player.alive {
             return;
         }
-        let (x, y) = (self.player.x, self.player.y);
-        self.lives = self.lives.saturating_sub(1);
-        weapons::downgrade(&mut self.loadout);
-        self.events.push(GameEvent::PlayerDied {
-            x,
-            y,
-            lives_left: self.lives,
-        });
-        self.player.respawn();
-        if self.lives > 0 {
-            self.events.push(GameEvent::PlayerRespawned {
-                x: self.player.x,
-                y: self.player.y,
-            });
-        } else {
-            self.game_over();
-        }
-    }
-
-    fn collect_pickups(&mut self) {
         let (px, py) = (self.player.x, self.player.y);
         let mut collected = 0;
+        let mut cores = Vec::new();
         self.pickups.retain(|p| {
-            let hit =
-                collide::circle_circle(p.x, p.y, p.kind.radius(), px, py, player::PLAYER_RADIUS);
-            if hit {
-                collected += p.value;
+            let reach = match p.kind {
+                PickupKind::PowerCore => damage::CORE_PICKUP_RADIUS,
+                _ => player::PICKUP_RADIUS + p.kind.radius(),
+            };
+            let hit = (p.x - px).hypot(p.y - py) <= reach;
+            match (hit, p.kind) {
+                (true, PickupKind::PowerCore) => cores.push(*p),
+                (true, _) => collected += p.value,
+                _ => {}
             }
             !hit
         });
+        for core in cores {
+            self.recover_power_core(&core);
+        }
         if collected > 0 {
             self.credits += collected;
             self.events.push(GameEvent::CreditCollected {
@@ -768,7 +760,7 @@ mod tests {
             g.score,
             g.credits,
             g.scroll_y,
-            g.player.hp,
+            g.player.hull,
             g.enemies
                 .iter()
                 .map(|e| (e.kind, e.x, e.y))
@@ -862,8 +854,8 @@ mod tests {
         let mut g = Game::with_seed(1);
         g.state = GameState::Playing(PlayPhase::Waves);
         g.lives = 1;
-        g.player.hp = 1.0;
-        g.hit_player(10.0);
+        g.player.hull = 1;
+        g.hit_player();
         assert_eq!(g.state, GameState::GameOver);
         assert!(!g
             .events
