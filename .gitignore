@@ -17,3 +17,6 @@
 # Default output directories of the studio tools (docs/TOOLING.md).
 /snapshots
 /playtest-out
+
+# Beads / Dolt files (added by bd init)
+*.gate.lock*
