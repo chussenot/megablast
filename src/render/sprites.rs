@@ -6,7 +6,7 @@
 
 use super::QuadInstance;
 use crate::events::GameEvent;
-use crate::game::enemies;
+
 use crate::game::player::PLAYER_RADIUS;
 use crate::game::weapons;
 
@@ -18,7 +18,7 @@ use crate::game::weapons;
 /// loadout (tier 4 + side + rear + 2 drones) can keep several volleys'
 /// worth of shots alive on screen at once. Bump again if a future wave's
 /// worst-case frame needs more than this reserves.
-pub(super) const MAX_ENTITY_QUADS: usize = 512;
+pub(super) const MAX_ENTITY_QUADS: usize = 2048;
 
 /// Ship hull color -- a cool cyan-white so it reads clearly against the
 /// dim starfield background.
@@ -42,6 +42,10 @@ const MUZZLE_FLASH_HALF_SIZE: f32 = 6.0;
 /// Death-burst fragment color -- warm ember orange, distinct from the
 /// ship/enemy/shot colors above.
 const DEATH_PARTICLE_COLOR: [f32; 4] = [1.0, 0.6, 0.2, 1.0];
+/// Enemy bullets: lethal magenta (ART_DIRECTION colour semantics).
+const BULLET_COLOR: [f32; 4] = [1.0, 0.2, 0.8, 1.0];
+/// Pickups: gold.
+const PICKUP_COLOR: [f32; 4] = [1.0, 0.8, 0.2, 1.0];
 /// Spec: "enemy death = 4 shrinking quads".
 const DEATH_PARTICLE_COUNT: usize = 4;
 /// How far (px) a fragment can land from the enemy's death position --
@@ -129,7 +133,14 @@ pub(super) fn build(
     for e in &game.enemies {
         instances.push(QuadInstance::new(
             [e.x, e.y],
-            [enemies::RADIUS, enemies::RADIUS],
+            [e.radius, e.radius],
+            ENEMY_COLOR,
+        ));
+    }
+    if let Some(b) = &game.boss {
+        instances.push(QuadInstance::new(
+            [b.x, b.y],
+            [b.radius, b.radius],
             ENEMY_COLOR,
         ));
     }
@@ -140,8 +151,16 @@ pub(super) fn build(
             SHOT_COLOR,
         ));
     }
+    for b in &game.enemy_bullets {
+        let r = b.radius + 1.0;
+        instances.push(QuadInstance::new([b.x, b.y], [r, r], BULLET_COLOR));
+    }
+    for p in &game.pickups {
+        let r = p.kind.radius();
+        instances.push(QuadInstance::new([p.x, p.y], [r, r], PICKUP_COLOR));
+    }
     for event in frame_events {
-        if let GameEvent::ShotFired { x, y } = event {
+        if let GameEvent::ShotFired { x, y, .. } = event {
             instances.push(QuadInstance::new(
                 [*x, *y],
                 [MUZZLE_FLASH_HALF_SIZE, MUZZLE_FLASH_HALF_SIZE],
@@ -164,6 +183,7 @@ pub(super) fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::enemies;
 
     #[test]
     fn build_draws_exactly_one_quad_for_the_ship_at_its_position() {
@@ -179,25 +199,27 @@ mod tests {
     fn build_adds_one_quad_per_enemy_and_per_player_shot() {
         let mut game = crate::game::Game::new();
         game.enemies.push(enemies::spawn(
-            crate::levels::EnemyKind::Popcorn,
+            1,
+            crate::levels::EnemyKind::Mote,
             50.0,
             60.0,
             123.0,
             456.0,
         ));
-        game.player_shots.push(weapons::Shot {
-            x: 10.0,
-            y: 20.0,
-            vx: 0.0,
-            vy: -weapons::PROJECTILE_SPEED,
-            damage: weapons::CANNON_DAMAGE,
-        });
+        game.player_shots.push(weapons::Shot::new(
+            weapons::Weapon::Cannon,
+            10.0,
+            20.0,
+            0.0,
+            -weapons::PROJECTILE_SPEED,
+            weapons::CANNON_DAMAGE,
+        ));
 
         let instances = build(123.0, 456.0, &game, &[], &[]);
 
         assert_eq!(instances.len(), 3); // ship + 1 enemy + 1 shot
         assert_eq!(instances[1].center, [50.0, 60.0]);
-        assert_eq!(instances[1].half_size, [enemies::RADIUS, enemies::RADIUS]);
+        assert_eq!(instances[1].half_size, [10.0, 10.0]);
         assert_eq!(instances[1].color, ENEMY_COLOR);
         assert_eq!(instances[2].center, [10.0, 20.0]);
         assert_eq!(
@@ -211,8 +233,16 @@ mod tests {
     fn build_adds_one_muzzle_flash_quad_per_shot_fired_event() {
         let game = crate::game::Game::new();
         let events = [
-            GameEvent::ShotFired { x: 5.0, y: 6.0 },
-            GameEvent::ShotFired { x: 7.0, y: 8.0 },
+            GameEvent::ShotFired {
+                weapon: weapons::Weapon::Cannon,
+                x: 5.0,
+                y: 6.0,
+            },
+            GameEvent::ShotFired {
+                weapon: weapons::Weapon::Cannon,
+                x: 7.0,
+                y: 8.0,
+            },
         ];
 
         let instances = build(0.0, 0.0, &game, &events, &[]);
@@ -227,7 +257,11 @@ mod tests {
     #[test]
     fn build_ignores_non_shot_fired_events_for_muzzle_flash() {
         let game = crate::game::Game::new();
-        let events = [GameEvent::PlayerHit { x: 1.0, y: 2.0 }];
+        let events = [GameEvent::PlayerHit {
+            x: 1.0,
+            y: 2.0,
+            hull_left: 2,
+        }];
 
         let instances = build(0.0, 0.0, &game, &events, &[]);
 

@@ -211,7 +211,7 @@ fn apply_juice_events(
 ) {
     for event in frame_events {
         match event {
-            GameEvent::BossHit { .. } => *shake_timer = SHAKE_DURATION,
+            GameEvent::BossDamaged { .. } => *shake_timer = SHAKE_DURATION,
             GameEvent::EnemyDied { x, y, .. } => {
                 death_particles.extend(sprites::spawn_death_particles(*x, *y));
             }
@@ -914,7 +914,12 @@ mod tests {
     fn boss_hit_arms_the_shake_timer() {
         let mut shake_timer = 0.0;
         let mut death_particles = Vec::new();
-        let events = [GameEvent::BossHit { x: 1.0, y: 2.0 }];
+        let events = [GameEvent::BossDamaged {
+            boss: crate::levels::BossKind::Warden,
+            part: None,
+            x: 1.0,
+            y: 2.0,
+        }];
 
         apply_juice_events(&events, &mut shake_timer, &mut death_particles);
 
@@ -927,10 +932,14 @@ mod tests {
         let mut shake_timer = 0.0;
         let mut death_particles = Vec::new();
         let events = [GameEvent::EnemyDied {
+            id: 1,
             x: 5.0,
             y: 6.0,
-            kind: crate::levels::EnemyKind::Popcorn,
+            kind: crate::levels::EnemyKind::Mote,
             credit_value: 5,
+            score: 100,
+            cause: crate::events::KillCause::Shot,
+            facing: 0.0,
         }];
 
         apply_juice_events(&events, &mut shake_timer, &mut death_particles);
@@ -944,8 +953,12 @@ mod tests {
         let mut shake_timer = 0.0;
         let mut death_particles = Vec::new();
         let events = [
-            GameEvent::LevelCleared,
-            GameEvent::PlayerHit { x: 0.0, y: 0.0 },
+            GameEvent::SectorCleared { sector: 1 },
+            GameEvent::PlayerHit {
+                x: 0.0,
+                y: 0.0,
+                hull_left: 2,
+            },
         ];
 
         apply_juice_events(&events, &mut shake_timer, &mut death_particles);
