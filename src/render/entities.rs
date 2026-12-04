@@ -19,7 +19,12 @@ pub fn build(ctx: &Ctx, sink: &mut InstanceSink) {
     ) {
         return;
     }
-    shots(ctx, sink);
+    // The run is over: the frozen field stays as a backdrop, the ship and
+    // its shots do not (they would sit on the rank badge and the text).
+    let run_over = matches!(s.state, ViewState::GameOver | ViewState::Victory);
+    if !run_over {
+        shots(ctx, sink);
+    }
     for e in &s.enemies {
         enemy(ctx, sink, e);
     }
@@ -36,7 +41,9 @@ pub fn build(ctx: &Ctx, sink: &mut InstanceSink) {
     for k in &s.pickups {
         pickup(ctx, sink, k);
     }
-    player(ctx, sink);
+    if !run_over {
+        player(ctx, sink);
+    }
     bullets(ctx, sink);
 }
 
