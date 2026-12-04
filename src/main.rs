@@ -26,6 +26,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use megablast::audio::Audio;
 use megablast::events;
 use megablast::game::{Game, Input};
 use megablast::playtest::{Autopilot, Skill};
@@ -185,6 +186,8 @@ struct App {
     frame_period: Option<Duration>,
     next_frame: Instant,
     stats: Stats,
+    /// Soundtrack and effects (docs/AUDIO.md); silent for autoplay runs.
+    audio: Audio,
 }
 
 impl App {
@@ -220,6 +223,7 @@ impl App {
                 frames: 0,
                 ticks: 0,
             },
+            audio: Audio::open(options.autoplay.is_none()),
         }
     }
 
@@ -375,6 +379,7 @@ impl ApplicationHandler for App {
             let stamp = self.game.world_ticks;
             let mut quit = false;
             let mut persist = false;
+            let first = self.frame_events.len();
             for e in self.game.events.drain(..) {
                 use events::GameEvent::*;
                 quit |= matches!(e, QuitRequested);
@@ -384,6 +389,7 @@ impl ApplicationHandler for App {
                 );
                 self.frame_events.push((stamp, e));
             }
+            self.audio.update(&self.game, &self.frame_events[first..]);
             if persist {
                 self.persist();
             }
