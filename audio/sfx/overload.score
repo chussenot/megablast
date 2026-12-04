@@ -1,0 +1,18 @@
+score 1
+title overload (SFX)
+tempo 0 60
+length 1.0
+tail 0.2
+seed 1
+include sfx.inc
+master gain=0
+note 0 0.12 fx_tone D5 104
+note 0.125 0.12 fx_tone Eb5 104
+note 0.25 0.12 fx_tone D5 106
+note 0.375 0.12 fx_tone Eb5 106
+note 0.5 0.12 fx_tone D5 108
+note 0.625 0.12 fx_tone Eb5 108
+note 0.75 0.12 fx_tone D5 110
+note 0.875 0.12 fx_tone Eb5 110
+note 0 1 fx_sweep D3 90
+ramp fx_sweep.pitch 0 1 0 1200
