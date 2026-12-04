@@ -1,0 +1,11 @@
+score 1
+title enemy telegraph (SFX)
+tempo 0 60
+length 0.45
+tail 0.1
+seed 1
+include sfx.inc
+master gain=2.2
+note 0 0.45 fx_sweep A3 90
+ramp fx_sweep.pitch 0 0.45 -1200 0
+ramp fx_sweep.cutoff 0 0.45 -1 1

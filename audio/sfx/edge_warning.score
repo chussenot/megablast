@@ -1,0 +1,10 @@
+score 1
+title edge warning (SFX)
+tempo 0 60
+length 0.3
+tail 0.1
+seed 1
+include sfx.inc
+master gain=3.1
+note 0 0.08 fx_tone A5 96
+note 0.15 0.08 fx_tone A5 96

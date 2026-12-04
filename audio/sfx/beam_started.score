@@ -1,0 +1,13 @@
+score 1
+title beam started (SFX)
+tempo 0 60
+length 0.7
+tail 0.2
+seed 1
+include sfx.inc
+master gain=1.0
+note 0 0.7 fx_sweep D3 96
+note 0 0.7 fx_sweep A3 80
+note 0 0.3 fx_noise G6 90
+note 0 0.2 electronic_pulse D1 110
+ramp fx_sweep.cutoff 0 0.15 -1.5 1
