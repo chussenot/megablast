@@ -27,7 +27,7 @@ pub mod warden;
 pub mod waves;
 pub mod weapons;
 
-mod collide;
+pub(crate) mod collide;
 
 use crate::events::{CancelCause, GameEvent, KillCause};
 use crate::levels::{self, Pace};

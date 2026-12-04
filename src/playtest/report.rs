@@ -80,6 +80,17 @@ fn level_metrics(levels: &[&LevelStats]) -> Vec<(&'static str, Vec<f64>)> {
         ("peak_enemy_bullets", col(&|l| l.bullets_peak as f64)),
         ("credits_collected", col(&|l| l.credits_collected as f64)),
         ("credits_missed", col(&|l| l.credits_missed as f64)),
+        ("megablasts", col(&|l| l.megablasts as f64)),
+        ("grazes", col(&|l| l.grazes as f64)),
+        ("best_chain", col(&|l| l.best_chain as f64)),
+        (
+            "midboss_killed",
+            levels
+                .iter()
+                .filter_map(|l| l.midboss_killed.map(|k| k as u8 as f64))
+                .collect(),
+        ),
+        ("boss_timeout", col(&|l| l.boss_timeout as u8 as f64)),
     ]
 }
 
@@ -533,6 +544,10 @@ fn level_json(l: &LevelStats) -> Json {
         ("peak_enemy_bullets", Json::Int(l.bullets_peak as i64)),
         ("credits_collected", Json::Int(l.credits_collected as i64)),
         ("credits_missed", Json::Int(l.credits_missed as i64)),
+        ("megablasts", Json::Int(l.megablasts as i64)),
+        ("grazes", Json::Int(l.grazes as i64)),
+        ("best_chain", Json::Int(l.best_chain as i64)),
+        ("boss_timeout", Json::Bool(l.boss_timeout)),
         (
             "pressure_timeline",
             Json::Arr(l.pressure_timeline().into_iter().map(Json::Num).collect()),

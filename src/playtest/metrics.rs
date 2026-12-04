@@ -74,6 +74,7 @@ pub enum HitCause {
     Bullet(BulletKind),
     /// `None` = the boss.
     Contact(Option<EnemyKind>),
+    Beam,
     Unknown,
 }
 
@@ -83,6 +84,7 @@ impl HitCause {
             HitCause::Bullet(k) => format!("bullet:{}", bullet_name(*k)),
             HitCause::Contact(Some(k)) => format!("contact:{}", kind_name(*k)),
             HitCause::Contact(None) => "contact:boss".to_string(),
+            HitCause::Beam => "beam".to_string(),
             HitCause::Unknown => "unknown".to_string(),
         }
     }
@@ -131,6 +133,13 @@ pub struct LevelStats {
     pub pressure: Vec<(u64, u32)>,
     pub credits_collected: u32,
     pub credits_missed: u32,
+    pub megablasts: u32,
+    pub grazes: u32,
+    pub best_chain: u32,
+    /// The mid-boss died (`Some(true)`) or escaped (`Some(false)`).
+    pub midboss_killed: Option<bool>,
+    /// The boss retreated on its timeout.
+    pub boss_timeout: bool,
 }
 
 impl LevelStats {
@@ -292,7 +301,8 @@ impl Recorder {
                     let label = self.last_hit.unwrap_or(HitCause::Unknown).label();
                     *self.level_mut(level).deaths.entry(label).or_default() += 1;
                 }
-                GameEvent::BossWarning { .. } => {
+                // The fight clock starts when the entrance ends (§10).
+                GameEvent::BossEngaged { boss } if !boss.is_midboss() => {
                     let l = self.level_mut(level);
                     l.boss_spawn_tick.get_or_insert(tick);
                 }
@@ -300,6 +310,22 @@ impl Recorder {
                     let l = self.level_mut(level);
                     l.boss_kill_tick.get_or_insert(tick);
                     l.cleared = true;
+                }
+                GameEvent::BossDefeated { .. } => self.level_mut(level).midboss_killed = Some(true),
+                GameEvent::BossTimeout { boss } if boss.is_midboss() => {
+                    self.level_mut(level).midboss_killed = Some(false)
+                }
+                GameEvent::BossTimeout { .. } => {
+                    let l = self.level_mut(level);
+                    l.boss_timeout = true;
+                    l.cleared = true;
+                }
+                GameEvent::MegablastFired { .. } => self.level_mut(level).megablasts += 1,
+                GameEvent::Graze { .. } => self.level_mut(level).grazes += 1,
+                GameEvent::ChainMilestone { .. } => {
+                    let best = game.chain.best;
+                    let l = self.level_mut(level);
+                    l.best_chain = l.best_chain.max(best);
                 }
                 GameEvent::CreditCollected { value, .. } => {
                     self.credits_collected += value;
@@ -387,6 +413,9 @@ fn attribute_hit(hx: f32, hy: f32, bullets: &[Bullet], game: &Game) -> HitCause 
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((kind, _)) = nearest {
         return HitCause::Bullet(kind);
+    }
+    if game.beam_touches_player() {
+        return HitCause::Beam;
     }
     let enemy = game
         .enemies

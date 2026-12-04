@@ -31,8 +31,10 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::game::collide::point_segment_distance;
+use crate::game::patterns::dir;
 use crate::game::{player, shop, weapons, Game, GameState, Input, Item, PickupKind, PlayPhase};
-use crate::game::{PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
+use crate::game::{BeamKind, BeamState, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
 use crate::levels::EnemyKind;
 use crate::FIXED_DT;
 
@@ -264,6 +266,8 @@ pub struct View {
     pub bullets: Vec<Mover>,
     pub enemies: Vec<SeenEnemy>,
     pub pickups: Vec<Mover>,
+    /// Telegraphed or active beams as capsules: (ax, ay, bx, by, half width).
+    pub beams: Vec<(f32, f32, f32, f32, f32)>,
 }
 
 impl View {
@@ -318,12 +322,28 @@ impl View {
                 r: p.kind.radius(),
             })
             .collect();
+        // shortcut: beams are frozen where they are now; a sweeping beam is
+        // treated as static, good enough to step out of its lane.
+        let beams = game
+            .beams
+            .iter()
+            .filter(|b| b.state != BeamState::Fading)
+            .map(|b| match b.kind {
+                BeamKind::Pillar => (b.x0, -100.0, b.x0, PLAYFIELD_HEIGHT + 100.0, b.width / 2.0),
+                BeamKind::Line => {
+                    let (dx, dy) = dir(b.angle);
+                    let (bx, by) = (b.x0 + dx * b.length, b.y0 + dy * b.length);
+                    (b.x0, b.y0, bx, by, b.width / 2.0)
+                }
+            })
+            .collect();
         Self {
             player_x: game.player.x,
             player_y: game.player.y,
             bullets,
             enemies,
             pickups,
+            beams,
         }
     }
 }
@@ -415,6 +435,18 @@ pub fn score_move(view: &View, dir: (i8, i8), goals: &Goals, look: &Lookahead) -
     for e in &view.enemies {
         let r = player::PLAYER_RADIUS + e.mover.r + look.safety_margin;
         danger += threat(&path, seg_dt, &e.mover, r, weights::CONTACT_HIT, look);
+    }
+    // A beam lane is a wall: every path sample inside it costs a share of
+    // a hit (urgency-scaled), so the quickest way out scores best.
+    for &(ax, ay, bx, by, hw) in &view.beams {
+        let r = hw + player::PLAYER_RADIUS + look.safety_margin;
+        let inside: f32 = path
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(x, y))| point_segment_distance(x, y, ax, ay, bx, by) < r)
+            .map(|(i, _)| 1.0 - 0.6 * (i as f32 * seg_dt / look.horizon_s).clamp(0.0, 1.0))
+            .sum();
+        danger += 2.0 * weights::BULLET_HIT * inside / path.len() as f32;
     }
 
     let aim = match goals.aim_x {
