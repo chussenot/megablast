@@ -107,6 +107,25 @@ scripts/render-previews.sh          offline WAV/MP3 previews + loudness report
 
 (Section 5 records the final integration decision and its trade-offs.)
 
+### 1.6 Live themes: what the game moves
+
+`sector1`-`sector3` and `boss` also play **live**: the game opens the
+same `.score` in Sonomorph's live studio (the score is its own rig) and
+moves four things as it plays (docs/AUDIO.md, "Live music"). Every move
+is an offset from the score as written, so the composition stays the
+source of truth; the QOA loop is the fallback. What a composer must keep
+true for the moves to work:
+
+| Game state | Moves | Range | Write the score so that |
+|---|---|---|---|
+| Enemy bullets on screen (0 → 120+) | `Cutoff` on every `synth_*` and `electronic_*` | -1.0 → +0.5 octave, over ~1 s | the synth lines still read with the filter an octave down (calm) |
+| Chain multiplier (×1 → ×5) | `Gain` on the `drums` and `percussion` buses | -8, -4, -1.5, 0, +1.5 dB, over ~0.25 s | the groove survives the kit 8 dB back: the bass and the sequence carry the time |
+| Last hull point | `orchestra` bus -6 dB, `bass` bus +2 dB, `synth_bass` drive +0.5 | over ~0.25 s | the synth bass can come forward and grind |
+| Boss phase 2, 3 | `Pitch` on every instrument but the kit | +100, +200 cents, at once | every pitched part moves together; only the kit stays where it is |
+
+A new instrument named `synth_*`/`electronic_*` joins the filter move; a
+new bus joins nothing until `src/audio/live.rs` names it.
+
 ---
 
 ## 2. Workflow (composer and sound engineer)
@@ -303,7 +322,8 @@ plays the result (state machine, gains, throttling, offline capture) is in
 - **Crate and feature.** `sonomorph` (git or path) as a
   **build-dependency** with feature `render-advanced` (compiles the C
   studio; needs a C compiler). The game itself takes `sonomorph` with
-  `output` (playback through `advanced::Mixer` / `advanced::Output`).
+  `render-advanced` too (the mixer, and the studio for the live themes,
+  §1.6) and plays both through its own cpal stream.
 - **API (build.rs).** `sonomorph::advanced::render_score(path, rate) ->
   Result<Render, RenderError>`. `@library/` resolves to the crate's own
   library (`advanced::LIBRARY`); relative includes resolve against each
@@ -375,6 +395,38 @@ Met by the integration (docs/AUDIO.md):
   same "no device, so play nothing" wrapper around `Output::open`; an
   `Output::open_or_silent()` (commands accepted and dropped) would remove
   it.
+
+Met by live music (docs/AUDIO.md, "Live music"; bead mb-9yw.9):
+
+- **P11. A live studio that loops.** `Studio::open_live` plays the
+  score's notes once and never loops. Megablast opens a second studio
+  (~120 MB, 0.4-0.6 s) before every seam and overlaps the old pass's
+  6 s tail, which doubles the memory near a seam and needs a loader
+  thread. Proposed: honour `loop on` in a live studio (reschedule the
+  score's notes each pass, carrying the effects' state across the seam,
+  as `render_score`'s warm-up passes do).
+- **P12. One device for the mixer and a live studio.** `Output` and
+  `LiveOutput` each own a cpal stream; `Mix` and `Device` are crate
+  private. Megablast therefore depends on cpal itself and runs its own
+  stream to sum both in one callback. Proposed: `advanced::Output::open_mix`
+  taking any `Mix` (or a `Mixer::add_source(impl FnMut(&mut [f32]))`),
+  and a `Mixer` hook for the music bus so a live studio sits under
+  `MusicLevel`, the duck and the crossfade instead of beside them
+  (Megablast re-applies the mixer's soft limit with `tanh(atanh(y) + x)`).
+- **P13. Embedded rigs.** A live studio opens files: the score, its
+  includes and the library's samples, by path. A shipped binary on
+  another machine has neither (the paths are `CARGO_MANIFEST_DIR`s), so
+  it plays the QOA loops. Proposed: `Studio::open_live_from(source:
+  &dyn Fn(&Path) -> Option<&[u8]>)`, or a packed rig format build.rs can
+  write and `include_bytes!`.
+- **P14. Shared samples.** Each studio decodes the library again (the
+  orchestra is most of the 120 MB). A `Library` handle opened once and
+  shared (`Arc`) by studios would cut the seam's cost and allow keeping
+  the next cue warm.
+- **P15. Measured worst case.** The docs say it: there is no measurement
+  of the worst case on an audio thread. Megablast measures its own
+  callback (docs/AUDIO.md); a `Studio::cost()` per block would let a
+  program budget before it plays.
 
 ## 7. Music director's review log
 
