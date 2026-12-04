@@ -221,6 +221,12 @@ impl Director {
             if browsing_shop && input.confirm && shop_cursor(&self.game) == shop::LAUNCH {
                 input = Input::default();
             }
+            // The bot confirms through end screens (live autoplay loops
+            // into a new run); an end-screen scenario holds its screen.
+            let ended = matches!(self.game.state, GameState::GameOver | GameState::Victory);
+            if ended && self.anchor.is_some() {
+                input = Input::default();
+            }
             input
         };
         self.game.tick(&input, FIXED_DT);
@@ -407,5 +413,20 @@ mod tests {
 
         let d = run_until_anchor(Scenario::GameOver, Skill::Expert, 50);
         assert_eq!(d.game.state, GameState::GameOver);
+    }
+
+    #[test]
+    fn end_screen_scenarios_hold_their_screen() {
+        for (sc, state) in [
+            (Scenario::Victory, GameState::Victory),
+            (Scenario::GameOver, GameState::GameOver),
+        ] {
+            let mut d = run_until_anchor(sc, Skill::Expert, 50);
+            // Past the GameOver menu delay and Victory's input lock.
+            for _ in 0..1200 {
+                d.step();
+            }
+            assert_eq!(d.game.state, state, "{sc:?}");
+        }
     }
 }
