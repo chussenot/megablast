@@ -899,7 +899,7 @@ mod tests {
             let input = bot.input(&game);
             game.tick(&input, FIXED_DT);
         }
-        assert!(game.state.is_playing());
+        assert!(game.state.in_sector());
     }
 
     #[test]
@@ -1019,7 +1019,7 @@ mod tests {
             }
         }
         assert_eq!(bought, vec![Item::MainCannon, Item::Drone]);
-        assert!(game.state.is_playing());
+        assert!(game.state.in_sector());
         assert_eq!(game.sector, 2);
         assert_eq!(game.credits, 100);
     }
@@ -1031,7 +1031,7 @@ mod tests {
         game.sector = LAST_LEVEL as u8;
         game.credits = 5000;
         let mut bot = Autopilot::new(5, Skill::Expert);
-        for _ in 0..60 {
+        for _ in 0..200 {
             let input = bot.input(&game);
             game.tick(&input, FIXED_DT);
         }

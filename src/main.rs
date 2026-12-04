@@ -14,6 +14,7 @@
 //! frame rate achieved.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -171,7 +172,11 @@ struct App {
     /// Events from every tick run this frame, for the renderer's juice
     /// (Wave 5) -- cleared after each `RedrawRequested`, unlike arkanoid
     /// (which has no visual event consumer yet).
-    frame_events: Vec<events::GameEvent>,
+    /// Each stamped with `Game.world_ticks` (§14.2 #1).
+    frame_events: Vec<(u64, events::GameEvent)>,
+    /// Where the high score and settings persist; `None` for autoplay
+    /// runs, which must not touch the player's records.
+    save_path: Option<PathBuf>,
     /// `--autoplay`: the bot replaces keyboard input, one decision per
     /// tick.
     autopilot: Option<Autopilot>,
@@ -184,7 +189,12 @@ struct App {
 
 impl App {
     fn new(options: &Options) -> Self {
-        let game = options.seed.map_or_else(Game::new, Game::with_seed);
+        let mut game = options.seed.map_or_else(Game::new, Game::with_seed);
+        let save_path = options.autoplay.is_none().then(save_path).flatten();
+        if let Some(save) = save_path.as_deref().and_then(Save::load) {
+            (game.high_score, game.volume, game.effects_reduced) =
+                (save.high_score, save.volume, save.effects_reduced);
+        }
         let autopilot = options
             .autoplay
             .map(|skill| Autopilot::new(options.seed.unwrap_or(1), skill));
@@ -200,6 +210,7 @@ impl App {
             last_update: Instant::now(),
             render_alpha: 0.0,
             frame_events: Vec::new(),
+            save_path,
             autopilot,
             exit_after: options.exit_after,
             frame_period: options.frame_period,
@@ -304,12 +315,14 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 self.stats.frames += 1;
                 if let Some(renderer) = &mut self.renderer {
+                    let frame_events: Vec<_> =
+                        self.frame_events.iter().map(|(_, e)| e.clone()).collect();
                     renderer.render(
                         CLEAR_COLOR,
                         &self.render_prev,
                         &self.game,
                         self.render_alpha,
-                        &self.frame_events,
+                        &frame_events,
                     );
                 }
                 self.frame_events.clear();
@@ -359,7 +372,25 @@ impl ApplicationHandler for App {
             // Accumulate rather than clear-and-drop: Wave 5 `juice-fx`
             // reads `frame_events` at render time (see the doc comment
             // on this struct's field).
-            self.frame_events.append(&mut self.game.events);
+            let stamp = self.game.world_ticks;
+            let mut quit = false;
+            let mut persist = false;
+            for e in self.game.events.drain(..) {
+                use events::GameEvent::*;
+                quit |= matches!(e, QuitRequested);
+                persist |= matches!(
+                    e,
+                    RunEnded { .. } | VolumeChanged { .. } | EffectsChanged { .. }
+                );
+                self.frame_events.push((stamp, e));
+            }
+            if persist {
+                self.persist();
+            }
+            if quit {
+                event_loop.exit();
+                return;
+            }
             self.accumulator -= FIXED_DT;
             ticks += 1;
         }
@@ -385,6 +416,20 @@ impl App {
     /// non-QWERTY layouts) and derives the sim's `Input` from them
     /// (GAMEPLAY_DESIGN.md §1). Several keys share buttons, so the button
     /// is held while any of its keys is.
+    /// Writes the high score and settings; a failure is reported, not
+    /// fatal.
+    fn persist(&self) {
+        let Some(path) = &self.save_path else { return };
+        let save = Save {
+            high_score: self.game.high_score,
+            volume: self.game.volume,
+            effects_reduced: self.game.effects_reduced,
+        };
+        if let Err(e) = save.store(path) {
+            eprintln!("megablast: could not save {}: {e}", path.display());
+        }
+    }
+
     fn set_input_key(&mut self, physical_key: PhysicalKey, state: ElementState) {
         let PhysicalKey::Code(code) = physical_key else {
             return;
@@ -414,6 +459,60 @@ fn input_from_keys(held: &HashSet<KeyCode>) -> Input {
         confirm: any(&[Enter, NumpadEnter, Space, KeyZ, KeyJ]),
         back: any(&[Backspace, KeyX, KeyK]),
     }
+}
+
+/// The persisted records (§11): high score, volume and effects, one
+/// decimal per line.
+struct Save {
+    high_score: u32,
+    volume: u8,
+    effects_reduced: bool,
+}
+
+impl Save {
+    fn load(path: &std::path::Path) -> Option<Save> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut lines = text.lines().map(str::trim);
+        let high_score = lines.next()?.parse().ok()?;
+        let volume = lines
+            .next()
+            .and_then(|l| l.parse::<u8>().ok())
+            .map_or(megablast::game::DEFAULT_VOLUME, |v| v.min(10));
+        let effects_reduced = lines.next() == Some("1");
+        Some(Save {
+            high_score,
+            volume,
+            effects_reduced,
+        })
+    }
+
+    fn store(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let body = format!(
+            "{}\n{}\n{}\n",
+            self.high_score, self.volume, self.effects_reduced as u8
+        );
+        std::fs::write(path, body)
+    }
+}
+
+/// The platform data directory's `megablast/save.txt`.
+fn save_path() -> Option<PathBuf> {
+    let env = |k| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let dir = if cfg!(windows) {
+        env("APPDATA")?
+    } else if cfg!(target_os = "macos") {
+        env("HOME")?.join("Library/Application Support")
+    } else {
+        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))?
+    };
+    Some(dir.join("megablast").join("save.txt"))
 }
 
 fn main() -> ExitCode {

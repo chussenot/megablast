@@ -210,7 +210,7 @@ impl Director {
             i
         } else if self.idle {
             Input {
-                fire: self.game.state.is_playing(),
+                fire: self.game.state.in_sector(),
                 ..Input::default()
             }
         } else {
@@ -355,7 +355,7 @@ mod tests {
         for _ in 0..240 {
             d.step();
         }
-        assert!(d.game.state.is_playing());
+        assert!(d.game.state.in_sector());
         d.press_pause();
         d.step();
         assert_eq!(d.game.state, GameState::Paused);
@@ -366,7 +366,7 @@ mod tests {
         d.resume();
         d.step();
         d.step();
-        assert!(d.game.state.is_playing());
+        assert!(d.game.state.in_sector());
     }
 
     #[test]

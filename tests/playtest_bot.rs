@@ -28,7 +28,7 @@ fn expert_bot_reaches_the_level_1_boss() {
     }
     let tick = boss_seen_at.expect("expert bot never reached the level-1 boss");
     assert_eq!(game.sector, 1);
-    assert!(game.state.is_playing());
+    assert!(game.state.in_sector());
     assert!(game.score > 0, "it should have shot something on the way");
     assert!(game.lives >= 2, "expert should not bleed lives in level 1");
     assert!(tick > 80 * 120, "the boss can't appear before scroll 3200");

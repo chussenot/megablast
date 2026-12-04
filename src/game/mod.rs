@@ -8,6 +8,7 @@
 pub mod boss;
 pub mod bullets;
 pub mod enemies;
+pub mod flow;
 pub mod megablast;
 pub mod menu;
 pub mod pickups;
@@ -162,6 +163,11 @@ impl GameState {
     pub fn is_playing(self) -> bool {
         matches!(self, GameState::Playing(_))
     }
+
+    /// SectorIntro or Playing: the sector's world is running.
+    pub fn in_sector(self) -> bool {
+        matches!(self, GameState::SectorIntro | GameState::Playing(_))
+    }
 }
 
 /// One-time tutorial hints (§9.7).
@@ -230,8 +236,19 @@ pub struct Game {
     pub telegraph_prims: Vec<TelegraphPrim>,
     pub telemetry: Telemetry,
 
+    /// Ticks left of the post-RESUME freeze (§14.2 #12).
+    pub resume_freeze: u8,
+
     prev_input: Input,
-    resume_state: GameState,
+    /// Set by a state change: the next tick keeps `prev_input` = ALL_HELD.
+    mask_input: bool,
+    /// Held ticks per direction, for menu key repeat.
+    repeat: [u16; 4],
+    /// The state (and its ticks) PAUSE interrupted.
+    resume_to: (GameState, u32),
+    base_seed: u64,
+    run_index: u64,
+    run_high_start: u32,
     scheduler: waves::Scheduler,
     next_id: u32,
     pub(crate) shop_state: shop::ShopState,
@@ -297,8 +314,14 @@ impl Game {
             shop: None,
             telegraph_prims: Vec::new(),
             telemetry: Telemetry::default(),
+            resume_freeze: 0,
             prev_input: Input::ALL_HELD,
-            resume_state: GameState::Title,
+            mask_input: false,
+            repeat: [0; 4],
+            resume_to: (GameState::Title, 0),
+            base_seed: seed,
+            run_index: 0,
+            run_high_start: 0,
             scheduler: waves::Scheduler::new(script),
             next_id: 1,
             shop_state: shop::ShopState::default(),
@@ -323,8 +346,15 @@ impl Game {
         let from = self.state;
         self.state = to;
         self.state_ticks = 0;
-        self.prev_input = Input::ALL_HELD;
+        self.mask_buttons();
         self.events.push(GameEvent::StateChanged { from, to });
+    }
+
+    /// Treats every button as held until it is released (§1).
+    pub(crate) fn mask_buttons(&mut self) {
+        self.prev_input = Input::ALL_HELD;
+        self.mask_input = true;
+        self.repeat = [0; 4];
     }
 
     /// Keeps derived loadout state (drones, Megablast capacity) in step
@@ -341,39 +371,29 @@ impl Game {
     /// Advance the simulation by one fixed timestep.
     pub fn tick(&mut self, input: &Input, dt: f32) {
         self.state_ticks = self.state_ticks.saturating_add(1);
+        self.update_repeat(input);
         let pause = self.pressed(input, |i| i.pause);
         match self.state {
-            GameState::Title | GameState::Attract => self.tick_title(input),
-            GameState::Playing(_) | GameState::SectorIntro if pause => {
-                self.resume_state = self.state;
-                self.set_state(GameState::Paused);
-                self.events.push(GameEvent::Paused);
+            GameState::SectorIntro | GameState::Playing(_) if self.resume_freeze > 0 => {
+                self.resume_freeze -= 1;
+                self.state_ticks -= 1;
             }
-            GameState::Playing(_) | GameState::SectorIntro => self.tick_playing(input, dt),
-            GameState::Paused if pause => {
-                let to = self.resume_state;
-                self.set_state(to);
-                self.events.push(GameEvent::Resumed);
+            GameState::SectorIntro | GameState::Playing(_) if pause => self.pause(),
+            GameState::SectorIntro | GameState::Playing(_) => {
+                self.tick_playing(input, dt);
+                self.tick_intro_timer();
             }
-            GameState::Paused => {}
+            GameState::Title | GameState::Attract | GameState::Paused | GameState::Victory => {
+                self.tick_menu(input)
+            }
+            GameState::SectorClear => self.tick_sector_clear(input),
             GameState::Shop => self.tick_shop(input),
-            GameState::SectorClear | GameState::GameOver | GameState::Victory => {}
+            GameState::GameOver => self.tick_game_over(input),
         }
-        // A state change masks the buttons for the new state.
-        if self.state_ticks > 0 {
-            self.prev_input = *input;
+        if std::mem::take(&mut self.mask_input) {
+            return;
         }
-    }
-
-    fn tick_title(&mut self, input: &Input) {
-        if self.pressed(input, |i| i.confirm) || self.pressed(input, |i| i.fire) {
-            self.menu = None;
-            self.events.push(GameEvent::RunStarted { seed: self.seed });
-            self.events.push(GameEvent::SectorStarted {
-                sector: self.sector,
-            });
-            self.set_state(GameState::Playing(PlayPhase::Waves));
-        }
+        self.prev_input = *input;
     }
 
     fn tick_playing(&mut self, input: &Input, dt: f32) {
@@ -450,6 +470,7 @@ impl Game {
         self.collect_pickups();
         self.check_boss_defeated();
         self.tick_boss_defeated();
+        self.raise_high_score();
     }
 
     /// Removes enemies that left the field after entering it, or never
@@ -494,51 +515,9 @@ impl Game {
         self.pickups.retain(|p| p.y <= PICKUP_LOST_Y);
     }
 
-    fn tick_shop(&mut self, input: &Input) {
-        if self.shop.is_none() {
-            self.shop = Some(ShopView {
-                items: Vec::new(),
-                cursor: 0,
-                sell_hold: 0.0,
-                lockout_ticks: 0,
-            });
-        }
-        let slots = shop::LAUNCH + 1;
-        let mut cursor = self.shop.as_ref().map_or(0, |s| s.cursor);
-        let moved = if self.pressed(input, |i| i.up) {
-            cursor = (cursor + slots - 1) % slots;
-            true
-        } else if self.pressed(input, |i| i.down) {
-            cursor = (cursor + 1) % slots;
-            true
-        } else {
-            false
-        };
-        if moved {
-            self.events.push(GameEvent::MenuMoved {
-                menu: MenuKind::Shop,
-                index: cursor,
-            });
-        }
-        if self.pressed(input, |i| i.confirm) {
-            if cursor == shop::LAUNCH {
-                self.launch();
-                return;
-            }
-            let _ = self.shop_buy(Item::ALL[cursor as usize]);
-        } else if self.pressed(input, |i| i.back) && cursor != shop::LAUNCH {
-            self.shop_sell(Item::ALL[cursor as usize]);
-        }
-        let items = self.shop_items();
-        if let Some(view) = &mut self.shop {
-            view.cursor = cursor;
-            view.items = items;
-        }
-    }
-
     /// Clears everything a sector leaves behind and rewinds the scroll
     /// (§9.1: fixes the v1 level-2 spawn-all bug).
-    fn reset_arena(&mut self) {
+    pub(crate) fn reset_arena(&mut self) {
         self.scroll_y = 0.0;
         self.enemies.clear();
         self.enemy_bullets.clear();
@@ -551,31 +530,6 @@ impl Game {
             best: 0,
             ..Chain::default()
         };
-    }
-
-    /// LAUNCH: the next sector, or Victory after the last.
-    fn launch(&mut self) {
-        self.events.push(GameEvent::ShopLaunched);
-        self.shop = None;
-        self.shop_state.ship_bought_this_visit = false;
-        let next = self.sector as usize + 1;
-        match levels::level(next) {
-            Some(script) => {
-                self.sector = next as u8;
-                self.sector_name = "FOUNDRY WARD";
-                self.scroll_speed = script.scroll_speed;
-                self.reset_arena();
-                self.scheduler = waves::Scheduler::new(script);
-                self.events.push(GameEvent::SectorStarted {
-                    sector: self.sector,
-                });
-                self.set_state(GameState::Playing(PlayPhase::Waves));
-            }
-            None => {
-                self.events.push(GameEvent::Victory { score: self.score });
-                self.set_state(GameState::Victory);
-            }
-        }
     }
 
     fn resolve_collisions(&mut self) {
@@ -693,11 +647,7 @@ impl Game {
                 y: self.player.y,
             });
         } else {
-            self.events.push(GameEvent::GameOver {
-                score: self.score,
-                sector: self.sector,
-            });
-            self.set_state(GameState::GameOver);
+            self.game_over();
         }
     }
 
@@ -755,11 +705,7 @@ impl Game {
         let chain = defeat_chain_ticks(boss.kind);
         boss.defeat_progress = (self.state_ticks as f32 / chain as f32).min(1.0);
         if self.state_ticks >= chain + DEFEAT_LINGER_TICKS && self.pickups.is_empty() {
-            self.boss = None;
-            self.events.push(GameEvent::SectorCleared {
-                sector: self.sector,
-            });
-            self.set_state(GameState::Shop);
+            self.clear_sector();
         }
     }
 }
@@ -860,7 +806,7 @@ mod tests {
             0.0,
         ));
         g.state = GameState::Shop;
-        g.launch();
+        g.start_sector(2);
         assert_eq!((g.sector, g.scroll_y), (2, 0.0));
         assert!(g.enemies.is_empty());
         idle(&mut g, 1);

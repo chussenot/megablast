@@ -39,6 +39,7 @@ sub-states included (`Playing(Waves)` → `Playing(BossWarning)` …).
 |---|---|---|
 | `GameState` | `game` | `Title, Attract, SectorIntro, Playing(PlayPhase), Paused, SectorClear, Shop, GameOver, Victory` |
 | `PlayPhase` | `game` | `Waves, MidBossGate, MidBossWarning, MidBoss, BossGate, BossWarning, Boss, BossDefeated` |
+| `GameState::in_sector()` | `game` | `SectorIntro` or any `Playing(_)` |
 | `Input` | `game` | `up down left right fire focus megablast pause confirm back`; `to_bits/from_bits` (u16), `ALL_HELD` |
 | `Game` | `game` | every §14 field, plus `effects_reduced`, `drones`, `megablast`, `chain`, `enemies`, `enemy_bullets`, `beams`, `player_shots`, `pickups`, `boss`, `shop`, `telegraph_prims`, `telemetry` |
 | `Player` | `game::player` | §14 fields + `bank_ticks: i8` (§14.2 #11) |
@@ -70,3 +71,15 @@ pickups 400, beams 8.
 4. `TallyLine` adds `Lives` and `Credits` for the Victory tally (§11).
 5. `Boss.radius` and `Boss.hit_flash` are exposed for the boss core.
 6. `Game.shop` is the `ShopView` (`None` outside the Shop).
+7. `Game.resume_freeze: u8` counts down the 48-tick freeze after RESUME
+   (§14.2 #12); the world (and `state_ticks`) does not advance while > 0.
+8. Flow timings live in `game::flow` (`INTRO_TICKS`, `CLEAR_TICKS`,
+   `GAME_OVER_TICKS`, `SHOP_LOCKOUT_TICKS`, `SELL_HOLD_TICKS`, …).
+   `Game.menu` is `None` during the 240-tick GameOver sequence, then the
+   GameOver menu with the cursor on RETRY.
+
+## Persistence (`main.rs`)
+
+`<data dir>/megablast/save.txt`: high score, volume, effects (0/1), one
+decimal per line; written on `RunEnded`, `VolumeChanged`, `EffectsChanged`;
+never by `--autoplay` runs. `QuitRequested` exits the event loop.
