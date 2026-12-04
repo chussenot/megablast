@@ -31,7 +31,26 @@ without a GPU, Mesa's software Vulkan (lavapipe) works:
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
 ```
 
-`simbot` needs no GPU at all. CI (`cargo test`) never touches the GPU.
+`simbot` needs no GPU at all. CI (`cargo test`) never touches the GPU:
+the GPU tests in `tests/render_gpu.rs` skip themselves without an adapter.
+
+### Fast and full test runs
+
+The default `cargo test` (`mise run test`) takes about 15 s warm. The long
+checks have shorter defaults and an environment variable for the full
+version:
+
+| variable | default | full version | what it runs |
+| --- | --- | --- | --- |
+| `MEGABLAST_FULL_TESTS=1` | skipped | 3 full Expert sessions to Victory (~2 min unoptimised, ~10 s in release) | `tests/coverage.rs`: every `GameEvent` fires in one seeded session, which replays to the same state hash and diverges with another bot seed |
+| `MEGABLAST_SOAK_FRAMES=N` | 1,500 frames | 36,000 (10 minutes of play) | `tests/render_gpu.rs` soak: the real sim rendered frame by frame with no wgpu errors (needs a GPU adapter) |
+
+```bash
+mise run test-full    # MEGABLAST_FULL_TESTS=1 cargo test --release
+MEGABLAST_SOAK_FRAMES=36000 cargo test --release --test render_gpu step10_soak -- --nocapture
+```
+
+CI runs the full coverage session in release on every push.
 
 ## The autopilot (`src/playtest/autopilot.rs`)
 

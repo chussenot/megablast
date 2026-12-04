@@ -14,8 +14,13 @@ description = "Run the game and restart it whenever the source changes"
 run = "watchexec --restart --exts rs,toml,wgsl -- cargo run"
 
 [tasks.test]
-description = "Run the tests (no window or GPU needed)"
+description = "Run the fast tests (no window or GPU needed); test-full adds the long ones"
 run = "cargo test"
+
+[tasks.test-full]
+description = "Run the tests with the full-length checks (coverage session) in release, as CI does"
+env = { MEGABLAST_FULL_TESTS = "1" }
+run = "cargo test --release"
 
 [tasks.fmt]
 description = "Format the source"
