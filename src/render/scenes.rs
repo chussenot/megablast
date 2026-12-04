@@ -75,11 +75,12 @@ impl BuiltScene {
     }
 }
 
-pub const NAMES: &[&str] = &["swatches", "showcase", "stress"];
+pub const NAMES: &[&str] = &["swatches", "gallery", "showcase", "stress"];
 
 pub fn build(name: &str) -> Option<BuiltScene> {
     Some(match name {
         "swatches" => swatches(),
+        "gallery" => gallery(),
         "showcase" => showcase(),
         "stress" => stress(),
         _ => return None,
@@ -184,6 +185,82 @@ fn swatches() -> BuiltScene {
     for (i, c) in all.into_iter().enumerate() {
         b.overlay
             .push(Instance::new(RECT, swatch_center(i), [30.0, 20.0]).fill(c));
+    }
+    b
+}
+
+/// One gallery instance of shape `id` at half-size `h`, rotation `rot`.
+pub fn gallery_instance(id: u32, center: [f32; 2], h: f32, rot: f32) -> Vec<Instance> {
+    use palette::*;
+    let base = Instance::new(id, center, [h, h * 0.8])
+        .rot(rot)
+        .stroke(1.5, YOU_CYAN)
+        .fill(YOU_DEEP.a(0.35))
+        .glow(4.0, 0.4);
+    let one = match id {
+        CIRCLE => base.fill(CLEAR).half_xy(h, h),
+        ARC => base.fill(CLEAR).half_xy(h, h).param(2.0),
+        CHAMFER => base.param(h * 0.3),
+        RECT => base.param(2.0),
+        CHEVRON => base.half_xy(h * 0.85, h).param(h * 0.45),
+        HEXAGON => base.half_xy(h, h),
+        CAPSULE => base
+            .half_xy(h * 0.3, h)
+            .fill(YOU_CYAN.a(0.45))
+            .stroke(0.0, CLEAR),
+        GLINT => base.fill(GOLD.a(0.85)).stroke(1.0, GOLD_HI),
+        BULLET_ORB | BULLET_RICE => {
+            let half = if id == BULLET_ORB {
+                [h, h]
+            } else {
+                [h * 0.45, h]
+            };
+            let body = Instance::new(id, center, half)
+                .rot(rot)
+                .stroke(1.5, BULLET_RING)
+                .fill(BULLET_CORE)
+                .param(0.45);
+            let glow = body.glow(3.0, 0.25).flags(GLOW_ONLY | ADDITIVE);
+            return vec![glow, body.glow(3.0, 0.25)];
+        }
+        RETICLE => Instance::new(id, center, [3.0, 3.0])
+            .stroke(0.0, YOU_HI)
+            .fill(YOU_CORE),
+        GRADIENT_V => Instance::new(id, center, [h, h])
+            .rot(rot)
+            .stroke(0.0, GOLD)
+            .fill(BULLET_RING),
+        STRIPES => Instance::new(id, center, [h, h * 0.5])
+            .rot(rot)
+            .fill(WARN.a(0.5))
+            .param(rot * 10.0),
+        _ => base,
+    };
+    vec![one]
+}
+
+/// Every shape id x 3 sizes x 4 rotations (step 2), one row per id.
+fn gallery() -> BuiltScene {
+    let mut s = base(0);
+    s.state = ViewState::Title;
+    let mut b = BuiltScene::new(s);
+    for id in 0..SHAPE_COUNT {
+        for (si, h) in [6.0, 10.0, 15.0].into_iter().enumerate() {
+            for r in 0..4 {
+                let rot = r as f32 * std::f32::consts::FRAC_PI_4 * 1.5;
+                let x = 26.0 + (si * 4 + r) as f32 * 49.0;
+                let y = 28.0 + id as f32 * 52.0;
+                b.overlay.extend(gallery_instance(id, [x, y], h, rot));
+            }
+        }
+    }
+    // Additive overlaps must read brighter than either disc.
+    for dx in [-8.0, 8.0] {
+        b.overlay.push(
+            Instance::new(CIRCLE, [300.0 + dx, 790.0], [9.0, 9.0])
+                .fill(palette::YOU_CYAN.a(0.5))
+                .flags(ADDITIVE),
+        );
     }
     b
 }

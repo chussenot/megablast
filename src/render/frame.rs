@@ -236,14 +236,21 @@ mod tests {
     fn build_frame_is_byte_identical_across_runs() {
         for name in scenes::NAMES {
             let b = scenes::build(name).unwrap();
-            let st = b.state();
-            let one = build_frame(&b.input(), &st, b.size);
-            let two = build_frame(&b.input(), &st, b.size);
+            let one = b.frame();
+            let two = b.frame();
             assert!(!one.instances.is_empty(), "{name}");
             assert_eq!(one.bytes(), two.bytes(), "{name}");
             assert_eq!(one.texts, two.texts, "{name}");
             assert_eq!(one.coverage, two.coverage, "{name}");
         }
+    }
+
+    #[test]
+    fn stress_stays_inside_the_fill_gate() {
+        let b = scenes::build("stress").unwrap();
+        let data = b.frame();
+        assert!(data.coverage <= 1.6e6, "coverage {}", data.coverage);
+        assert_eq!(data.drops, 0);
     }
 
     #[test]

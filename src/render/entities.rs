@@ -4,10 +4,17 @@
 use super::frame::Ctx;
 use super::layers::{InstanceSink, Layer};
 use super::palette::*;
+use super::scene::ViewState;
 use super::shapes::*;
 
 pub fn build(ctx: &Ctx, sink: &mut InstanceSink) {
     let s = ctx.scene;
+    if matches!(
+        s.state,
+        ViewState::Title | ViewState::Shop | ViewState::SectorClear
+    ) {
+        return;
+    }
     for shot in &s.player_shots {
         let pos = ctx.back_extrapolate([shot.x, shot.y], [shot.vx, shot.vy]);
         sink.push(

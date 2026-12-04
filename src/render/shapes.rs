@@ -81,6 +81,10 @@ impl Instance {
         self.p[2] = intensity;
         self
     }
+    pub fn half_xy(mut self, x: f32, y: f32) -> Self {
+        self.half = [x, y];
+        self
+    }
     pub fn param(mut self, w: f32) -> Self {
         self.p[3] = w;
         self
