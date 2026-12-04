@@ -80,7 +80,7 @@ on the loader thread. A studio late for its seam starts when it arrives.
 
 **The mix.** `Band` renders the mixer, then adds the live passes under
 the mixer's own soft limit (`tanh(atanh(y) + master × music)`), scaled by
-`music_gain` and the eased `MusicLevel` (VOLUME, pause). A live theme
+`music_gain` and the eased `MusicLevel` (pause) and `Volume` (VOLUME). A live theme
 fades in and out over the mixer's 1.2 s, waits for a `holds_music`
 stinger (the WARNING) as the mixer would, and `CutHeld` releases it. The
 duck is not applied (the game never ducks).
@@ -144,9 +144,15 @@ Throttle: a cue plays at most once a tick; shots, `EnemyDamaged`,
 `BossDamaged` and `DroneHit` at most once per 6 ticks (20/s) per cue;
 `EnemyFired`, `Graze`, `CreditCollected` once per 4.
 
-VOLUME (`Game.volume`, 0–10) scales every effect and the music level as
-`(volume / 10)²`. A change applies to new effects at once and to the music
-within ~0.2 s; effects already sounding keep their level.
+VOLUME (`Game.volume`, 0–10) is the mixer's `Volume`, `(volume / 10)²`,
+sent once per change: it scales everything sounding, the effects already
+playing included, before the soft limiter, and gets there within ~0.2 s
+(the live themes ease the same way).
+
+Past 48 voices the mixer steals the lowest `Sound::priority`, the oldest
+among equals: the stingers, `MegablastFired`, `PlayerDied`,
+`BossPhaseChanged` and `BossDefeated` rank 1, every other effect 0, so a
+burst of shots never takes a big moment's voice.
 
 ## Environment and flags
 

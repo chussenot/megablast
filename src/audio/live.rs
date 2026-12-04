@@ -264,7 +264,10 @@ pub struct Band {
     now: usize,
     /// Frame until which a stinger holds the music.
     held_until: usize,
+    /// `MusicLevel` and `Volume` as asked, and where their easing is now:
+    /// the live passes follow them as the mixer's music does.
     level: f32,
+    volume: f32,
     level_now: f32,
     mood: Mood,
 }
@@ -305,6 +308,7 @@ impl Band {
             now: 0,
             held_until: 0,
             level: 1.0,
+            volume: 1.0,
             level_now: 1.0,
             mood: Mood::default(),
         }
@@ -328,6 +332,7 @@ impl Band {
         match command {
             Command::Music(next) => return self.music(next),
             Command::MusicLevel(level) => self.level = level.clamp(0.0, 1.0),
+            Command::Volume(volume) => self.volume = volume.clamp(0.0, 1.0),
             Command::Play { sound, .. } if sound.holds_music() => {
                 self.held_until = self.held_until.max(self.now + self.frames_of(sound));
             }
@@ -519,7 +524,7 @@ impl Band {
                 .map(|p| p.wrap - p.age)
                 .fold(frames - done, usize::min);
             for frame in out[done * channels..(done + seg) * channels].chunks_mut(channels) {
-                self.level_now += (self.level - self.level_now) * ease;
+                self.level_now += (self.level * self.volume - self.level_now) * ease;
                 let (mut left, mut right) = (0.0f32, 0.0f32);
                 for p in &mut self.passes {
                     p.level = if p.level < p.target {

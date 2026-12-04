@@ -35,6 +35,24 @@ macro_rules! cues {
             fn holds_music(self) -> bool {
                 matches!(self, Cue::Warning | Cue::Clear | Cue::GameOver | Cue::Victory)
             }
+
+            /// Past the mixer's 48 voices it steals the lowest rank, the
+            /// oldest among equals: the big moments (the stingers, a
+            /// Megablast, a death, a boss phase, a boss's end) outrank
+            /// the rapid cues, so a burst of shots can never take them.
+            fn priority(self) -> u8 {
+                match self {
+                    Cue::Warning
+                    | Cue::Clear
+                    | Cue::GameOver
+                    | Cue::Victory
+                    | Cue::MegablastFired
+                    | Cue::PlayerDied
+                    | Cue::BossPhaseChanged
+                    | Cue::BossDefeated => 1,
+                    _ => 0,
+                }
+            }
         }
     };
 }
