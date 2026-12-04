@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::game::{player, shop, weapons, Game, GameState, Input, Item, PlayPhase};
+use crate::game::{player, shop, weapons, Game, GameState, Input, Item, PickupKind, PlayPhase};
 use crate::game::{PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
 use crate::levels::EnemyKind;
 use crate::FIXED_DT;
@@ -92,6 +92,7 @@ impl Skill {
                 panic_px: 40.0,
                 density_trigger: 0,
                 prediction: 0.35,
+                collect_share: 0.0,
             },
             Skill::Average => SkillParams {
                 reaction_ticks: 18,
@@ -104,6 +105,7 @@ impl Skill {
                 panic_px: 40.0,
                 density_trigger: 40,
                 prediction: 0.6,
+                collect_share: 0.5,
             },
             Skill::Expert => SkillParams {
                 reaction_ticks: 10,
@@ -116,6 +118,7 @@ impl Skill {
                 panic_px: 24.0,
                 density_trigger: 50,
                 prediction: 1.0,
+                collect_share: 1.0,
             },
         }
     }
@@ -174,6 +177,9 @@ pub struct SkillParams {
     /// Share of its own reaction time the bot compensates for when it
     /// plans (0 = acts on a stale picture, 1 = full anticipation).
     pub prediction: f32,
+    /// Share of decision windows in which the bot visits the collection
+    /// line (§6.2, §13: never / sometimes / yes) when chips are worth it.
+    pub collect_share: f32,
 }
 
 /// Fixed scoring weights shared by every skill. Units are "points"; only
@@ -206,6 +212,10 @@ const ALIGN_DEADZONE: f32 = 5.0;
 /// very bottom where there is no room to dodge downward.
 const ROW_TOP: f32 = PLAYFIELD_HEIGHT * 2.0 / 3.0;
 const ROW_BOTTOM: f32 = PLAYFIELD_HEIGHT - 50.0;
+/// Preferred rows on a collection run: just above the line (§6.2).
+const COLLECT_ROWS: (f32, f32) = (200.0, 250.0);
+/// Chips must be worth this much before a collection run.
+const COLLECT_MIN_CREDITS: u32 = 10;
 /// Keep this far from the side walls when there is a choice.
 const WALL_MARGIN: f32 = 40.0;
 /// Pickups count vertical distance at this fraction: they fall toward the
@@ -325,6 +335,8 @@ pub struct Goals {
     pub aim_x: Option<f32>,
     /// Pickup to sweep up -- only set when the current spot is safe.
     pub pickup: Option<Mover>,
+    /// Fly above the collection line (§6.2): the preferred rows move up.
+    pub collect: bool,
 }
 
 /// Look-ahead settings for [`score_move`], derived from [`SkillParams`].
@@ -414,10 +426,15 @@ pub fn score_move(view: &View, dir: (i8, i8), goals: &Goals, look: &Lookahead) -
     };
 
     let (end_x, end_y) = *path.last().expect("path has at least one point");
-    let row_err = if end_y < ROW_TOP {
-        ROW_TOP - end_y
-    } else if end_y > ROW_BOTTOM {
-        end_y - ROW_BOTTOM
+    let (top, bottom) = if goals.collect {
+        COLLECT_ROWS
+    } else {
+        (ROW_TOP, ROW_BOTTOM)
+    };
+    let row_err = if end_y < top {
+        top - end_y
+    } else if end_y > bottom {
+        end_y - bottom
     } else {
         0.0
     };
@@ -653,6 +670,8 @@ pub struct Autopilot {
     distracted: bool,
     /// This window may use focus (rolled with `focus_share`).
     focus_ok: bool,
+    /// This window may visit the collection line (`collect_share`).
+    collect_ok: bool,
     ticks: u32,
     /// Alternates press/release so the shop's edge detection sees presses.
     pulse_high: bool,
@@ -679,6 +698,7 @@ impl Autopilot {
             aim_noise: 0.0,
             distracted: false,
             focus_ok: false,
+            collect_ok: false,
             ticks: 0,
             pulse_high: false,
             shop_pulses: 0,
@@ -785,6 +805,7 @@ impl Autopilot {
             self.aim_noise = (self.rng.next_f32() * 2.0 - 1.0) * n;
             self.distracted = self.rng.next_f32() < self.params.distraction;
             self.focus_ok = self.rng.next_f32() < self.params.focus_share;
+            self.collect_ok = self.rng.next_f32() < self.params.collect_share;
         }
 
         let mut view = View::observe(game);
@@ -798,10 +819,21 @@ impl Autopilot {
         let mut goals = Goals {
             aim_x: self.aim_column(&view),
             pickup: None,
+            collect: false,
         };
         let stay = score_move(&view, DIRECTIONS[0], &goals, &look);
         if stay.danger < SAFE_DANGER {
             goals.pickup = nearest_pickup(&view);
+            let chips: u32 = game
+                .pickups
+                .iter()
+                .filter(|p| matches!(p.kind, PickupKind::Chip1 | PickupKind::Chip5))
+                .map(|p| p.value)
+                .sum();
+            goals.collect = self.collect_ok && chips >= COLLECT_MIN_CREDITS;
+            if goals.collect {
+                goals.pickup = None;
+            }
         }
 
         let mut scores = [MoveScore::default(); 9];
@@ -1051,7 +1083,7 @@ mod tests {
         let look = Lookahead::from(&Skill::Average.params());
         let goals = Goals {
             aim_x: Some(200.0),
-            pickup: None,
+            ..Goals::default()
         };
         let left = score_move(&view, (-1, 0), &goals, &look);
         let right = score_move(&view, (1, 0), &goals, &look);
