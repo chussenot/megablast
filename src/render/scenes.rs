@@ -1,8 +1,11 @@
 //! Hand-built `SceneView`s for the snapshot tool and tests (ART_DIRECTION
 //! §8 "Scenes"): every step is verified on these until the new sim lands.
 
-use super::frame::{FrameInput, FrameState, PrevFrame};
+use super::frame::{build_frame, FrameData, FrameInput, FrameState, PrevFrame};
+use super::layers::LAYER_COUNT;
+use super::palette::{self, Srgba};
 use super::scene::*;
+use super::shapes::*;
 
 /// A ready-to-render scene: the view, its event history and the frame
 /// parameters to draw it with.
@@ -15,6 +18,9 @@ pub struct BuiltScene {
     pub size: [u32; 2],
     pub effects: EffectsLevel,
     pub ui_time: f32,
+    /// Debug quads drawn on top of everything (swatches, the gallery);
+    /// they bypass the layer budgets.
+    pub overlay: Vec<Instance>,
 }
 
 impl BuiltScene {
@@ -26,6 +32,7 @@ impl BuiltScene {
             size: [600, 800],
             effects: EffectsLevel::Full,
             ui_time: 10.0,
+            overlay: Vec::new(),
         }
     }
 
@@ -38,6 +45,18 @@ impl BuiltScene {
             events: &[],
             effects: self.effects,
         }
+    }
+
+    /// The frame for this scene at its own size, overlay included.
+    pub fn frame(&self) -> FrameData {
+        self.frame_at(self.size)
+    }
+
+    pub fn frame_at(&self, size: [u32; 2]) -> FrameData {
+        let mut data = build_frame(&self.input(), &self.state(), size);
+        data.instances.extend_from_slice(&self.overlay);
+        data.starts[LAYER_COUNT] += self.overlay.len() as u32;
+        data
     }
 
     /// The renderer-held state after replaying the scene's events.
@@ -56,10 +75,11 @@ impl BuiltScene {
     }
 }
 
-pub const NAMES: &[&str] = &["showcase", "stress"];
+pub const NAMES: &[&str] = &["swatches", "showcase", "stress"];
 
 pub fn build(name: &str) -> Option<BuiltScene> {
     Some(match name {
+        "swatches" => swatches(),
         "showcase" => showcase(),
         "stress" => stress(),
         _ => return None,
@@ -143,4 +163,27 @@ fn stress() -> BuiltScene {
         ));
     }
     BuiltScene::new(s)
+}
+
+/// Swatch grid position of token `i` (centre of a 60x40 cell).
+pub fn swatch_center(i: usize) -> [f32; 2] {
+    [60.0 + (i % 5) as f32 * 120.0, 120.0 + (i / 5) as f32 * 80.0]
+}
+
+/// Every palette token as an opaque 60x40 swatch on the `VOID` title
+/// clear, plus each sector void as a swatch (step 1 acceptance).
+fn swatches() -> BuiltScene {
+    let mut s = base(0);
+    s.state = ViewState::Title;
+    let mut b = BuiltScene::new(s);
+    let all: Vec<Srgba> = palette::TOKENS
+        .iter()
+        .map(|t| t.1)
+        .chain(palette::AMBIENTS.iter().map(|a| a.void))
+        .collect();
+    for (i, c) in all.into_iter().enumerate() {
+        b.overlay
+            .push(Instance::new(RECT, swatch_center(i), [30.0, 20.0]).fill(c));
+    }
+    b
 }
