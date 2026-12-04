@@ -83,6 +83,11 @@ pub const NAMES: &[&str] = &[
     "focus_graze",
     "stress",
     "roster",
+    "megablast_05",
+    "megablast_20",
+    "megablast_50",
+    "fx_mix",
+    "fx_mix_reduced",
     "hud_states_1",
     "hud_states_2",
     "hud_states_3",
@@ -100,6 +105,11 @@ pub fn build(name: &str) -> Option<BuiltScene> {
         "showcase" => showcase(),
         "stress" => stress(),
         "roster" => roster(),
+        "megablast_05" => megablast_at(0.05),
+        "megablast_20" => megablast_at(0.20),
+        "megablast_50" => megablast_at(0.50),
+        "fx_mix" => fx_mix(EffectsLevel::Full),
+        "fx_mix_reduced" => fx_mix(EffectsLevel::Reduced),
         "hud_states_1" => hud_states(1),
         "hud_states_2" => hud_states(2),
         "hud_states_3" => hud_states(3),
@@ -390,8 +400,11 @@ fn focus_graze() -> BuiltScene {
     b
 }
 
+/// 300 bullets, ~1,000 FX instances and a boss (§8 `stress`).
 fn stress() -> BuiltScene {
     let mut s = base(900);
+    s.state = ViewState::Boss;
+    s.boss = Some(megalith(2));
     for i in 0..300u32 {
         let a = i as f32 * 0.21;
         let r = 60.0 + (i % 50) as f32 * 7.0;
@@ -404,7 +417,174 @@ fn stress() -> BuiltScene {
             150.0,
         ));
     }
-    BuiltScene::new(s)
+    let mut b = BuiltScene::new(s);
+    for i in 0..80u32 {
+        let (x, y) = (40.0 + hash01(i, 9) * 520.0, 80.0 + hash01(i, 10) * 600.0);
+        let kind = [
+            EnemyKind::Loom,
+            EnemyKind::Lancer,
+            EnemyKind::Mote,
+            EnemyKind::Bulwark,
+        ][(i % 4) as usize];
+        b.events.push((
+            880 + (i % 18) as u64,
+            SceneEvent::EnemyDied {
+                id: i,
+                kind,
+                x,
+                y,
+                by_megablast: false,
+                facing: 3.1,
+            },
+        ));
+    }
+    for i in 0..32u32 {
+        b.events.push((
+            898 + (i % 2) as u64,
+            SceneEvent::EnemyDamaged {
+                id: i,
+                kind: EnemyKind::Loom,
+                x: 100.0 + i as f32 * 12.0,
+                y: 300.0,
+            },
+        ));
+    }
+    b.events.push((
+        895,
+        SceneEvent::BulletsCancelled {
+            positions: (0..200)
+                .map(|i| {
+                    (
+                        20.0 + (i % 20) as f32 * 28.0,
+                        420.0 + (i / 20) as f32 * 24.0,
+                        BulletKind::Pellet,
+                    )
+                })
+                .collect(),
+            pays: true,
+        },
+    ));
+    b.events.push((
+        880,
+        SceneEvent::BossPartDestroyed {
+            part: 1,
+            x: 150.0,
+            y: 200.0,
+        },
+    ));
+    b
+}
+
+/// The Megablast at `t` s after firing (§4.2): the wave at the sim's
+/// radius, bullets outside it, shards morphing inside it.
+fn megablast_at(t: f32) -> BuiltScene {
+    let t0 = 1000u64;
+    let dt = (t * 120.0).round() as u64;
+    let mut s = base(t0 + dt);
+    let (cx, cy) = (300.0, 620.0);
+    s.player.x = cx;
+    s.player.y = cy;
+    s.player.prev_x = cx;
+    s.player.prev_y = cy;
+    s.player.invuln = 240;
+    s.player.invuln_cause = Some(InvulnCause::Megablast);
+    let r = 1250.0 * dt as f32 / 120.0;
+    s.megablast.shockwave = Some(Shockwave {
+        x: cx,
+        y: cy,
+        radius: r,
+        prev_radius: r,
+        ticks: dt as u32,
+    });
+    let mut id = 0;
+    for i in 0..180u32 {
+        let x = 20.0 + (i % 15) as f32 * 40.0;
+        let y = 90.0 + (i / 15) as f32 * 52.0;
+        let d = (x - cx).hypot(y - cy);
+        let kind = [BulletKind::Pellet, BulletKind::Orb, BulletKind::Needle][(i % 3) as usize];
+        if d > r {
+            s.enemy_bullets.push(bullet(kind, x, y, 3.1, 150.0));
+        } else {
+            // Converted when the wavefront passed: age since then.
+            let age = ((r - d) / 1250.0 * 120.0) as u32;
+            let mut k = pickup(id, PickupKind::Shard, x, y);
+            k.age = age;
+            k.from = Some(kind);
+            k.homing = age > 36;
+            if k.homing {
+                let (dx, dy) = (cx - x, cy - y);
+                let n = dx.hypot(dy).max(1.0);
+                k.vx = dx / n * 700.0;
+                k.vy = dy / n * 700.0;
+            }
+            s.pickups.push(k);
+            id += 1;
+        }
+    }
+    let mut b = BuiltScene::new(s);
+    b.events
+        .push((t0, SceneEvent::MegablastFired { x: cx, y: cy }));
+    b
+}
+
+/// A mix of FX mid-flight: deaths S/M/L, sparks, grazes, cancels and a
+/// player hit (step 6), at FULL or REDUCED effects.
+fn fx_mix(effects: EffectsLevel) -> BuiltScene {
+    let mut s = base(1200);
+    s.player.focus = true;
+    let mut b = BuiltScene::new(s);
+    b.effects = effects;
+    let died = |id, kind, x, y| SceneEvent::EnemyDied {
+        id,
+        kind,
+        x,
+        y,
+        by_megablast: id == 3,
+        facing: 3.1,
+    };
+    b.events = vec![
+        (1180, died(0, EnemyKind::Mote, 120.0, 180.0)),
+        (1170, died(1, EnemyKind::Bulwark, 300.0, 200.0)),
+        (1185, died(2, EnemyKind::Loom, 480.0, 180.0)),
+        (1175, died(3, EnemyKind::Lancer, 150.0, 400.0)),
+        (
+            1160,
+            SceneEvent::BossPartDestroyed {
+                part: 2,
+                x: 420.0,
+                y: 400.0,
+            },
+        ),
+        (
+            1196,
+            SceneEvent::EnemyDamaged {
+                id: 9,
+                kind: EnemyKind::Skiff,
+                x: 300.0,
+                y: 520.0,
+            },
+        ),
+        (1195, SceneEvent::Graze { x: 316.0, y: 690.0 }),
+        (
+            1193,
+            SceneEvent::BulletsCancelled {
+                positions: vec![
+                    (250.0, 600.0, BulletKind::Orb),
+                    (350.0, 600.0, BulletKind::Pellet),
+                ],
+                pays: false,
+            },
+        ),
+        (
+            1190,
+            SceneEvent::PlayerHit {
+                x: 300.0,
+                y: 700.0,
+                hull_left: 2,
+            },
+        ),
+    ];
+    b
 }
 
 /// Swatch grid position of token `i` (centre of a 60x40 cell).
@@ -786,6 +966,25 @@ mod tests {
         assert!((hull.color.alpha() - 0.3).abs() < 0.01, "{:?}", hull.color);
         let mega = data.texts.iter().find(|t| t.text == "MEGABLAST").unwrap();
         assert!(mega.color.alpha() > 0.99);
+    }
+
+    #[test]
+    fn stress_carries_about_a_thousand_fx_and_a_boss() {
+        let d = build("stress").unwrap().frame();
+        let r = d.range(Layer::L8, Layer::L8);
+        let fx = (r.end - r.start) as usize;
+        assert!((900..=1280).contains(&fx), "{fx} FX instances");
+        assert!(d.range(Layer::L5, Layer::L5).len() > 5, "boss parts");
+        assert!(d.coverage <= 1.6e6, "coverage {}", d.coverage);
+    }
+
+    #[test]
+    fn megablast_frames_stay_inside_the_megablast_fill_gate() {
+        for name in ["megablast_05", "megablast_20", "megablast_50"] {
+            let d = build(name).unwrap().frame();
+            assert!(d.coverage <= 2.2e6, "{name}: {}", d.coverage);
+            assert_eq!(d.drops, 0, "{name}");
+        }
     }
 
     fn l6(b: &BuiltScene) -> Vec<Instance> {

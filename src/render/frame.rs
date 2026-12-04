@@ -227,12 +227,13 @@ pub fn build_frame(input: &FrameInput, state: &FrameState, size: [u32; 2]) -> Fr
     }
 
     background::build(&ctx, &mut sink);
+    let bg_l2 = sink.len(Layer::L2);
     entities::build(&ctx, &mut sink);
     fx::build(&ctx, &mut sink);
     hud::build(&ctx, &mut sink, &mut texts);
     screens::build(&ctx, &mut sink, &mut texts);
 
-    fx::apply_shake(&ctx, &mut sink);
+    fx::apply_shake(&ctx, &mut sink, bg_l2);
 
     let clear = background::clear_colour(scene);
     let coverage = sink.coverage();
