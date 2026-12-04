@@ -64,19 +64,23 @@ mix as it plays. Stingers, effects, `title`, `shop` and the other cues
 stay pre-rendered.
 
 **Why the score itself, not a separate rig.** A live studio plays the
-notes its score holds once, as a backing, and the program can add notes
-and move parameters; it does not loop and it has no sequencer the game
-could drive. The themes are through-composed two-minute pieces in
-changing meters, so a game-side sequencer would mean re-encoding them.
-Opening the theme as its own rig plays exactly what the QOA loop holds
-(-18.5 against -18.4 LUFS for a whole run), with every bus and instrument
-reachable. The QOA loop stays as the fallback.
+notes its score holds, as a backing, and the program can add notes and
+move parameters; it has no sequencer the game could drive. The themes
+are through-composed two-minute pieces in changing meters, so a
+game-side sequencer would mean re-encoding them. Opening the theme as
+its own rig plays exactly what the QOA loop holds (-18.5 against -18.4
+LUFS for a whole run), with every bus and instrument reachable. The QOA
+loop stays as the fallback.
 
-**The loop.** One studio is one pass. Twenty seconds before the seam the
-next pass's studio is opened (on a loader thread; ~0.5 s, ~120 MB); at
-the seam it starts on the exact frame (the QOA's length) and the old pass
-rings on under it for 6 s, as the QOA's warm-up pass did, then is freed
-on the loader thread. A studio late for its seam starts when it arrives.
+**The loop.** A theme is one studio, opened to loop
+(`Studio::open_live_looping`, Sonomorph 0.2.0; ~0.5 s and ~120 MB, on a
+loader thread): every pass plays the score's notes again, one `length`
+apart, with the effects running on across the seam, as the QOA loop's
+passes did when it was rendered, so a reverb's tail lands in the next
+pass exactly as it does in the loop. The studio is freed on the loader
+thread once the theme has faded out. (Before 0.2.0 a live studio played
+its score once, so every pass was its own studio, opened twenty seconds
+ahead and overlapped for 6 s at the seam.)
 
 **The mix.** `Band` renders the mixer, then adds the live passes under
 the mixer's own soft limit (`tanh(atanh(y) + master × music)`), scaled by
@@ -107,8 +111,8 @@ dBFS, no clipped samples (pre-rendered: -18.4, 5.3, -2.0).
 same `Band::render` the callback runs). Seed 3, 640 s, release, Ryzen 7
 PRO 8840HS: live 6.1 % mean, 9-11 % p99, 11-21 % p99.9 of one core (three runs);
 pre-rendered 0.3 %, 0.9 %, 1.3 %. A studio costs 4-7 % of real time to
-render, two while a seam overlaps. (The max, ~47×, is a tick that opens a
-studio in line, which only `audiocap` does.)
+render, two while a theme fades into another. (The max, ~47×, is a tick
+that opens a studio in line, which only `audiocap` does.)
 
 **Fallbacks.** Each to the pre-rendered loop, from the top of the cue:
 
@@ -126,9 +130,10 @@ for the boss); a pass then renders the same samples for the same moves.
 
 **Known limits.** The studio reads the score and Sonomorph's library from
 the paths they had at build time (MUSIC_PRODUCTION.md §6, P13); a moved
-binary falls back. Up to ~240 MB while a seam overlaps (P11, P14). The
-CPU guard has not been exercised on a real device under load, and the
-mappings were measured, not yet judged by ear in play.
+binary falls back. ~120 MB per studio, two while a theme fades into
+another (P14). The CPU guard has not been exercised on a real device
+under load, and the mappings were measured, not yet judged by ear in
+play.
 
 ## Effects
 
