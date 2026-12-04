@@ -131,7 +131,7 @@ Megablasts and chain are per-sector means.
 | Megablasts per sector | A 5 / 6 / 7, E 7 / 9 / 11 | A 2.3 / 2.2 / 2.6, E 1.7 / 2.4 / 2.8 | A 2.5 / 2.6 / 2.8, E **4.4 / 4.5 / 5.5** |
 | Grazes per sector | A 110 / 200 / 330, E 260 / 450 / 800 | A 10 / 12 / 45, E 7 / 16 / 55 | A 26 / 60 / 93, E **136 / 230 / 328** |
 | Best chain per sector | A 40 / 60 / 80, E 110 / 160 / 190 | A 25 / 29 / 25, E 24 / 27 / 37 | A 27 / 30 / 26, E 39 / 47 / 51 |
-| Final score (mean, all runs) | A 1.0–1.4 M, E 2.2–3.0 M (cleared) | A 0.39 M, E 0.99 M | A 0.47 M, E 1.33 M |
+| Final score (mean, all runs) | A 1.0–1.4 M, E 2.2–3.0 M (cleared) | A 0.53 M, E 0.99 M | A 0.47 M, E 1.33 M |
 | Sector length, average (playing) | 3:01 / 3:37 / 4:01 ±15% | 2:48 / 3:19 / 3:12 | 2:50 / 3:19 / 3:20 |
 
 Sector lengths are playing seconds only. The tally and intro are excluded,
