@@ -1,236 +1,484 @@
-//! Two-layer parallax starfield plus a slow terrain band (colored quads).
+//! Backgrounds (ART_DIRECTION §5): L0-L2 below everything.
 //!
-//! Owner: Wave 1 `render-pipeline` (one working starfield layer, scrolled
-//! by `Game::scroll_y`, for Milestone 1). Extended by Wave 5
-//! `parallax-terrain` (second parallax layer + terrain band): a more
-//! distant, dimmer/sparser starfield behind the original layer, and a
-//! handful of large colored quads scrolling faster than either -- three
-//! factors, three apparent depths, from the same fixed-size point lists.
+//! Each sector draws B1 (signature, L0), B2 (stars, L1), B3 (megastructure,
+//! L2) and B4 (ground grid, L2). Every layer is a pure function of
+//! `(sector, bg_scroll · parallax, time)`: periodic parts are computed from
+//! the offset directly, random parts per 800 px chunk from
+//! `hash(sector, layer, chunk)`. The title draws Halo Drift on the UI clock.
 
-use super::QuadInstance;
-use crate::game::{PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
+use std::f32::consts::{PI, TAU};
 
-/// Number of dots in the near starfield layer.
-pub(super) const STAR_COUNT: usize = 220;
+use super::entities::last_event_age;
+use super::frame::{hash01, Ctx, DT};
+use super::hud::smoothstep;
+use super::layers::{InstanceSink, Layer};
+use super::palette::{self, Ambient, Srgba};
+use super::scene::{SceneEvent, SceneView, ViewState};
+use super::shapes::{
+    capsule_between, ring_segments, Instance, ARC, CAPSULE, CIRCLE, RECT, VIGNETTE_MOD,
+};
 
-/// Half-size (px) of one near-layer star quad -- small enough to read as
-/// a point of light rather than a visible square.
-const STAR_HALF_SIZE: f32 = 1.2;
+/// §5 parallax factors.
+pub const P_B1: f32 = 0.03;
+pub const P_FAR: f32 = 0.12;
+pub const P_NEAR: f32 = 0.25;
+pub const P_B3: f32 = 0.55;
+pub const P_B4: f32 = 1.0;
 
-/// How much of the raw `scroll_y` distance the near layer actually moves
-/// by -- the "parallax" in "parallax starfield": a distant layer drifts
-/// past slower than the foreground it sits behind.
-const PARALLAX_FACTOR: f32 = 0.35;
+const CHUNK: f32 = 800.0;
+/// Title drift, px/s of `bg_scroll`, on the UI clock.
+const TITLE_DRIFT: f32 = 40.0;
 
-/// Number of dots in the far starfield layer -- fewer than `STAR_COUNT`
-/// so the layer behind reads as sparser as well as slower, not just a
-/// duplicate of the near field.
-const FAR_STAR_COUNT: usize = 120;
-
-/// Half-size (px) of one far-layer star quad -- slightly smaller than
-/// the near layer's, reinforcing the sense of distance.
-const FAR_STAR_HALF_SIZE: f32 = 0.9;
-
-/// The far layer's parallax factor: slower than `PARALLAX_FACTOR`, so it
-/// drifts past even more slowly than the near layer -- the more distant
-/// half of the two-layer starfield.
-const FAR_PARALLAX_FACTOR: f32 = 0.15;
-
-/// Number of quads making up the terrain band's ground/horizon
-/// silhouette -- "a few", large enough that they overlap into a jagged
-/// skyline rather than reading as separate rectangles.
-const TERRAIN_QUAD_COUNT: usize = 8;
-
-/// The terrain band's parallax factor: faster than either starfield
-/// layer, so it reads as the closest of the three depths -- ground
-/// scrolling past underneath a more distant sky.
-const TERRAIN_PARALLAX_FACTOR: f32 = 0.6;
-
-/// A handful of muted ground tones terrain quads are drawn in, picked
-/// per-quad (by index) so the band doesn't read as one flat color.
-const TERRAIN_COLORS: [[f32; 4]; 3] = [
-    [0.16, 0.15, 0.20, 1.0],
-    [0.20, 0.14, 0.16, 1.0],
-    [0.13, 0.17, 0.19, 1.0],
-];
-
-/// One star's fixed world position (`y` in `[0, PLAYFIELD_HEIGHT)`, wraps
-/// as the layer scrolls past it) and a per-star brightness so the field
-/// doesn't read as a flat grid of identical dots.
-struct Star {
-    x: f32,
-    y: f32,
-    brightness: f32,
+/// The surface clear: the sector void in a sector, `VOID` elsewhere.
+pub fn clear_colour(scene: &SceneView) -> Srgba {
+    match scene.state {
+        ViewState::Title | ViewState::Shop | ViewState::Paused => palette::VOID,
+        _ => palette::ambient(scene.sector).void,
+    }
 }
 
-/// Scatters `count` stars uniformly at random over the playfield, with
-/// brightness drawn from `brightness_range` -- random rather than a
-/// grid, since a grid reads as an obviously artificial pattern once it
-/// starts scrolling. Shared by both starfield layers; only the count and
-/// brightness range differ between them.
-fn scatter_stars(count: usize, brightness_range: std::ops::RangeInclusive<f32>) -> Vec<Star> {
-    (0..count)
-        .map(|_| Star {
-            x: rand::random_range(0.0..PLAYFIELD_WIDTH),
-            y: rand::random_range(0.0..PLAYFIELD_HEIGHT),
-            brightness: rand::random_range(brightness_range.clone()),
+/// What one background frame is a function of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bg {
+    pub sector: u8,
+    /// Interpolated `bg_scroll_y` (px, layer factor 1).
+    pub scroll: f32,
+    /// Animation time, s (world time; UI time on the title).
+    pub time: f32,
+    /// Near-star streak half-length, px.
+    pub streak: f32,
+}
+
+impl Bg {
+    /// `None` where no background draws (the Shop is a full screen).
+    pub fn of(ctx: &Ctx) -> Option<Self> {
+        let s = ctx.scene;
+        let scroll = ctx.prev.bg_scroll_y + (s.bg_scroll_y - ctx.prev.bg_scroll_y) * ctx.alpha;
+        Some(match s.state {
+            ViewState::Shop => return None,
+            ViewState::Title => Self {
+                sector: 1,
+                scroll: scroll + ctx.ui_time * TITLE_DRIFT,
+                time: ctx.ui_time,
+                streak: 0.5 + TITLE_DRIFT * 0.012,
+            },
+            _ => Self {
+                sector: s.sector,
+                scroll,
+                time: ctx.world_time,
+                streak: 0.5 + s.scroll_speed.max(0.0) * 0.012 * speed_mult(ctx),
+            },
         })
-        .collect()
+    }
 }
 
-/// One terrain quad's fixed world position, size and color. `y` wraps
-/// the same way a star's does as the band scrolls past it.
-struct TerrainQuad {
-    x: f32,
-    y: f32,
-    half_size: [f32; 2],
-    color: [f32; 4],
+/// The render-side speed multiplier (§5 "Speed"): eases to 4× over 0.3 s
+/// during the intro fly-in, the Victory fly-out and the Megablast.
+/// Closed-form from the state and event times.
+fn speed_mult(ctx: &Ctx) -> f32 {
+    let s = ctx.scene;
+    let st = s.state_ticks as f32 * DT;
+    let mut k: f32 = match s.state {
+        ViewState::SectorIntro | ViewState::Victory => smoothstep(0.0, 0.3, st),
+        _ => 0.0,
+    };
+    if let Some(a) = last_event_age(ctx, |e| matches!(e, SceneEvent::MegablastFired { .. })) {
+        k = k.max(smoothstep(0.0, 0.3, a) * (1.0 - smoothstep(0.8, 1.1, a)));
+    }
+    1.0 + 3.0 * k
 }
 
-/// Scatters `TERRAIN_QUAD_COUNT` large rectangles across the playfield
-/// width (evenly spaced, so they tile into a continuous band with no
-/// gaps) with jittered size and a per-quad ground tone -- large enough,
-/// and close enough together, to overlap into a jagged silhouette rather
-/// than reading as isolated boxes.
-fn scatter_terrain() -> Vec<TerrainQuad> {
-    (0..TERRAIN_QUAD_COUNT)
-        .map(|i| {
-            let x = (i as f32 + 0.5) / TERRAIN_QUAD_COUNT as f32 * PLAYFIELD_WIDTH;
-            TerrainQuad {
-                x,
-                y: rand::random_range(0.0..PLAYFIELD_HEIGHT),
-                half_size: [
-                    rand::random_range(50.0..=110.0),
-                    rand::random_range(20.0..=45.0),
-                ],
-                color: TERRAIN_COLORS[i % TERRAIN_COLORS.len()],
-            }
-        })
-        .collect()
-}
-
-/// Total quads this module contributes per frame -- both starfield
-/// layers plus the terrain band. `render/mod.rs`'s `MAX_QUADS` must size
-/// the instance buffer off this constant (not just `STAR_COUNT`) now
-/// that this module draws more than one layer.
-pub(super) const BACKGROUND_QUAD_COUNT: usize = STAR_COUNT + FAR_STAR_COUNT + TERRAIN_QUAD_COUNT;
-
-/// Owns this module's fixed layer layouts, scattered once at startup:
-/// the near and far starfields, and the terrain band.
-pub(super) struct Starfield {
-    stars: Vec<Star>,
-    far_stars: Vec<Star>,
-    terrain: Vec<TerrainQuad>,
-}
-
-impl Starfield {
-    /// Scatters both starfield layers and the terrain band.
-    pub(super) fn new() -> Self {
-        Self {
-            stars: scatter_stars(STAR_COUNT, 0.35..=1.0),
-            far_stars: scatter_stars(FAR_STAR_COUNT, 0.15..=0.5),
-            terrain: scatter_terrain(),
+pub fn build(ctx: &Ctx, sink: &mut InstanceSink) {
+    let Some(bg) = Bg::of(ctx) else {
+        return;
+    };
+    for (layer, insts) in [
+        (Layer::L0, b1(&bg)),
+        (Layer::L1, stars(&bg)),
+        (Layer::L2, b3(&bg)),
+        (Layer::L2, grid(&bg)),
+    ] {
+        for i in insts {
+            sink.push(layer, i);
         }
     }
+}
 
-    /// Builds this frame's quads at `scroll_y`: far starfield, then near
-    /// starfield, then the terrain band, each wrapped back into view once
-    /// it scrolls past the playfield edge -- an infinite field/band from
-    /// fixed-size point lists. Draw order matches depth (far to near) so
-    /// the closer layers paint over the more distant ones where they
-    /// overlap.
-    pub(super) fn instances(&self, scroll_y: f32) -> Vec<QuadInstance> {
-        let far = self.far_stars.iter().map(|star| {
-            let y = (star.y + scroll_y * FAR_PARALLAX_FACTOR).rem_euclid(PLAYFIELD_HEIGHT);
-            let b = star.brightness;
-            QuadInstance::new(
-                [star.x, y],
-                [FAR_STAR_HALF_SIZE, FAR_STAR_HALF_SIZE],
-                [b, b, b, 1.0],
+fn amb(bg: &Bg) -> &'static Ambient {
+    palette::ambient(bg.sector)
+}
+
+/// `y0` moved by `offset`, wrapped into `[lo, hi)` (outside it the element
+/// is off screen, so the wrap never shows).
+fn wrap(y0: f32, offset: f32, lo: f32, hi: f32) -> f32 {
+    lo + (y0 - lo + offset).rem_euclid(hi - lo)
+}
+
+/// Chunks that can reach the screen at layer offset `o`, with the screen
+/// y of each chunk's local y = 0.
+fn chunks(o: f32) -> impl Iterator<Item = (i64, f32)> {
+    let c0 = (o / CHUNK).floor() as i64;
+    (c0 - 1..=c0 + 2).map(move |c| (c, o - CHUNK * c as f32))
+}
+
+fn key(bg: &Bg, layer: u64, chunk: i64) -> u64 {
+    (bg.sector as u64) << 56 ^ layer << 48 ^ chunk as u64
+}
+
+fn on_screen(p: [f32; 2], m: f32) -> bool {
+    (-m..600.0 + m).contains(&p[0]) && (-m..800.0 + m).contains(&p[1])
+}
+
+/// A ring of `n` tight `ARC` segments (§3.1), turned by `rot`, keeping
+/// the segments whose middle is near the screen (an `ARC`'s span is
+/// centred on its rotation, 0 = up). `gap` is each segment's empty share.
+fn visible_ring(c: [f32; 2], r: f32, n: usize, gap: f32, rot: f32, t: Instance) -> Vec<Instance> {
+    let step = TAU / n as f32;
+    let margin = 0.5 * r * step + 2.0;
+    (0..n)
+        .map(|i| i as f32 * step + rot)
+        .filter(|a| on_screen([c[0] + r * a.sin(), c[1] - r * a.cos()], margin))
+        .map(|a| {
+            let mut s = t;
+            s.center = c;
+            s.half = [r, r];
+            s.rot = a;
+            s.p[3] = step * (1.0 - gap) + if gap == 0.0 { 0.01 } else { 0.0 };
+            s
+        })
+        .collect()
+}
+
+/// B1: the sector's signature distant element (L0, no glow, no vignette).
+pub fn b1(bg: &Bg) -> Vec<Instance> {
+    let a = amb(bg);
+    let o = bg.scroll * P_B1;
+    let line = Instance::new(ARC, [0.0; 2], [1.0; 2]).stroke(2.0, a.body);
+    match bg.sector {
+        2 => {
+            // Furnace sun: ring r 240 at (470, −60) plus 6 hatches.
+            let cy = wrap(-60.0, o, -260.0, 1060.0);
+            let mut v = visible_ring([470.0, cy], 240.0, ring_segments(240.0) / 2, 0.0, 0.0, line);
+            for k in 1..=6 {
+                let dy = 30.0 * k as f32;
+                let hw = 0.85 * (240.0f32 * 240.0 - dy * dy).sqrt();
+                let y = cy + dy;
+                if (-4.0..804.0).contains(&y) {
+                    v.push(capsule_between([470.0 - hw, y], [470.0 + hw, y], 1.0).fill(a.body));
+                }
+            }
+            v
+        }
+        3 => {
+            // Core iris: rings r 120/180/240 at (300, −80), 6 arcs
+            // counter-rotating ±0.05 rad/s.
+            let cy = wrap(-80.0, o, -260.0, 1060.0);
+            let c = [300.0, cy];
+            let mut v = Vec::new();
+            for r in [120.0, 180.0, 240.0] {
+                v.extend(visible_ring(c, r, ring_segments(r) / 3, 0.15, 0.0, line));
+            }
+            for k in 0..6 {
+                let dir = if k % 2 == 0 { 1.0 } else { -1.0 };
+                let r = 150.0 + 30.0 * (k / 2) as f32;
+                let rot = k as f32 * TAU / 6.0 + dir * 0.05 * bg.time + PI;
+                let mut s = line;
+                s.center = c;
+                s.half = [r, r];
+                s.rot = rot;
+                s.p[3] = 0.5;
+                if on_screen([c[0] + r * rot.sin(), c[1] - r * rot.cos()], 60.0) {
+                    v.push(s);
+                }
+            }
+            v
+        }
+        _ => {
+            // The Halo: crest of r 900 at y 600, rotating 0.01 rad/s.
+            let crest = wrap(600.0, o, -100.0, 1700.0);
+            visible_ring(
+                [300.0, crest + 900.0],
+                900.0,
+                ring_segments(900.0),
+                0.0,
+                0.01 * bg.time,
+                line,
             )
-        });
-        let near = self.stars.iter().map(|star| {
-            let y = (star.y + scroll_y * PARALLAX_FACTOR).rem_euclid(PLAYFIELD_HEIGHT);
-            let b = star.brightness;
-            QuadInstance::new(
-                [star.x, y],
-                [STAR_HALF_SIZE, STAR_HALF_SIZE],
-                [b, b, b, 1.0],
-            )
-        });
-        let terrain = self.terrain.iter().map(|quad| {
-            let y = (quad.y + scroll_y * TERRAIN_PARALLAX_FACTOR).rem_euclid(PLAYFIELD_HEIGHT);
-            QuadInstance::new([quad.x, y], quad.half_size, quad.color)
-        });
-        far.chain(near).chain(terrain).collect()
+        }
     }
+}
+
+/// B2: far points (0.12), near streaks (0.25) and the sector's motes (L1).
+pub fn stars(bg: &Bg) -> Vec<Instance> {
+    let a = amb(bg);
+    let (far, near) = match bg.sector {
+        2 => (40, 60),
+        3 => (70, 100),
+        _ => (90, 140),
+    };
+    let mut v = Vec::new();
+    for (layer, n, p) in [(1u64, far, P_FAR), (2, near, P_NEAR)] {
+        for (c, y0) in chunks(bg.scroll * p) {
+            let k = key(bg, layer, c);
+            for i in 0..n as u64 {
+                // Stratified in y so a screen always holds about n points.
+                let y = y0 + (i as f32 + hash01(k, 3 * i)) * CHUNK / n as f32;
+                let x = 600.0 * hash01(k, 3 * i + 1);
+                if !on_screen([x, y], 4.0) {
+                    continue;
+                }
+                let r = 0.5 + 0.5 * hash01(k, 3 * i + 2);
+                let inst = if layer == 1 {
+                    Instance::new(CIRCLE, [x, y], [r, r]).fill(a.stars.fade(0.6))
+                } else {
+                    Instance::new(CAPSULE, [x, y], [r, r.max(bg.streak)]).fill(a.stars)
+                };
+                v.push(inst.flags(VIGNETTE_MOD));
+            }
+        }
+    }
+    // Motes: Foundry embers rise 20–40 px/s; Core dust drifts 6 px/s.
+    let motes = match bg.sector {
+        2 | 3 => 40,
+        _ => 0,
+    };
+    let k = key(bg, 3, 0);
+    for i in 0..motes {
+        let h = |j: u64| hash01(k, 4 * i + j);
+        let (x, y) = if bg.sector == 2 {
+            let speed = 20.0 + 20.0 * h(0);
+            let x = 600.0 * h(1) + 6.0 * (bg.time * 0.7 + 6.0 * h(2)).sin();
+            (x, 800.0 * h(3) - speed * bg.time + bg.scroll * P_NEAR)
+        } else {
+            let ang = 1.2 + 0.7 * h(0);
+            let x = 600.0 * h(1) + 6.0 * bg.time * ang.cos();
+            (
+                x,
+                800.0 * h(3) + 6.0 * bg.time * ang.sin() + bg.scroll * P_FAR,
+            )
+        };
+        let p = [x.rem_euclid(608.0) - 4.0, y.rem_euclid(808.0) - 4.0];
+        v.push(
+            Instance::new(CIRCLE, p, [0.5, 0.5])
+                .fill(a.stars.a(0.35))
+                .flags(VIGNETTE_MOD),
+        );
+    }
+    v
+}
+
+/// Positions of a period-`step` lattice moved by `o`, covering the screen.
+fn periodic(o: f32, step: f32, phase: f32) -> impl Iterator<Item = f32> {
+    let first = (o + phase).rem_euclid(step) - step;
+    (0..)
+        .map(move |k| first + k as f32 * step)
+        .take_while(move |&y| y < 800.0 + step)
+}
+
+/// B3: one megastructure generator, per-sector parameters (0.55, L2).
+pub fn b3(bg: &Bg) -> Vec<Instance> {
+    let col = amb(bg).structure;
+    let o = bg.scroll * P_B3;
+    let mut v = Vec::new();
+    let (rails, brace): (&[f32], Option<f32>) = match bg.sector {
+        2 => (&[55.0, 65.0, 535.0, 545.0], Some(128.0)),
+        3 => (&[48.0, 552.0], None),
+        _ => (&[36.0, 564.0], Some(160.0)),
+    };
+    v.extend(
+        rails
+            .iter()
+            .map(|&x| Instance::new(RECT, [x, 400.0], [1.0, 400.0]).fill(col)),
+    );
+    if let Some(step) = brace {
+        let (l, r) = (rails[0], rails[rails.len() - 1]);
+        for y in periodic(o, step, 0.0) {
+            v.push(capsule_between([l, y], [l + 24.0, y + 24.0], 0.75).fill(col));
+            v.push(capsule_between([r, y], [r - 24.0, y + 24.0], 0.75).fill(col));
+        }
+    }
+    match bg.sector {
+        2 => {
+            // Grate bar pairs every 256 px, between the inner flanges.
+            for y in periodic(o, 256.0, 96.0) {
+                for dy in [0.0, 8.0] {
+                    v.push(Instance::new(RECT, [300.0, y + dy], [234.0, 1.0]).fill(col));
+                }
+            }
+        }
+        3 => {
+            v.extend(honeycomb(o, col));
+            // Spokes toward the vanishing point (300, −400).
+            for x0 in [-60.0, 120.0, 480.0, 660.0] {
+                let b = [x0 + (300.0 - x0) * 0.4, 820.0 - 1220.0 * 0.4];
+                v.push(capsule_between([x0, 820.0], b, 0.75).fill(col));
+            }
+        }
+        _ => {
+            // Passing ring arcs r 700, one per chunk, left or right.
+            let line = Instance::new(ARC, [0.0; 2], [1.0; 2]).stroke(1.5, col);
+            for (c, y0) in chunks(o) {
+                let k = key(bg, 4, c);
+                let cx = if hash01(k, 0) < 0.5 { -480.0 } else { 1080.0 };
+                let cy = y0 + 200.0 + 400.0 * hash01(k, 1);
+                v.extend(visible_ring(
+                    [cx, cy],
+                    700.0,
+                    ring_segments(700.0),
+                    0.25,
+                    0.0,
+                    line,
+                ));
+            }
+        }
+    }
+    for i in &mut v {
+        i.shape |= VIGNETTE_MOD;
+    }
+    v
+}
+
+/// The Core's honeycomb beside the rails: pointy-top hexes r 48 as
+/// deduplicated edge capsules.
+fn honeycomb(o: f32, col: Srgba) -> Vec<Instance> {
+    const R: f32 = 48.0;
+    let w = R * 3f32.sqrt();
+    let row_h = 1.5 * R;
+    // Row `row` sits at screen y = row·row_h + o (mod nothing: a lattice).
+    let first = ((-o - 2.0 * row_h) / row_h).floor() as i64;
+    let quant = |p: [f32; 2]| [(p[0] * 2.0).round() as i32, (p[1] * 2.0).round() as i32];
+    let mut edges: Vec<([i32; 2], [i32; 2])> = Vec::new();
+    let mut v = Vec::new();
+    for row in first..first + (800.0 / row_h) as i64 + 5 {
+        let cy = row as f32 * row_h + o;
+        let shift = if row.rem_euclid(2) == 1 { 0.5 * w } else { 0.0 };
+        for col_i in -1..9 {
+            let cx = col_i as f32 * w + shift;
+            if cx > 90.0 && cx < 510.0 {
+                continue;
+            }
+            let corner = |j: usize| {
+                let t = j as f32 * TAU / 6.0;
+                [cx + R * t.sin(), cy - R * t.cos()]
+            };
+            for j in 0..6 {
+                let (p, q) = (corner(j), corner(j + 1));
+                let e = (quant(p).min(quant(q)), quant(p).max(quant(q)));
+                if edges.contains(&e) || !(on_screen(p, 2.0) || on_screen(q, 2.0)) {
+                    continue;
+                }
+                edges.push(e);
+                v.push(capsule_between(p, q, 0.75).fill(col));
+            }
+        }
+    }
+    v
+}
+
+/// B4: the ground grid (1.0, L2): horizontal every 64 px, vertical every 96.
+pub fn grid(bg: &Bg) -> Vec<Instance> {
+    let col = amb(bg).grid;
+    let o = bg.scroll * P_B4;
+    let mut v: Vec<Instance> = periodic(o, 64.0, 0.0)
+        .filter(|y| (-1.0..801.0).contains(y))
+        .map(|y| Instance::new(RECT, [300.0, y], [300.0, 0.5]).fill(col))
+        .collect();
+    v.extend(
+        (0..6)
+            .map(|k| Instance::new(RECT, [60.0 + 96.0 * k as f32, 400.0], [0.5, 400.0]).fill(col)),
+    );
+    for i in &mut v {
+        i.shape |= VIGNETTE_MOD;
+    }
+    v
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn instances_produces_one_quad_per_star_and_terrain_piece_within_the_playfield() {
-        let field = Starfield::new();
-        let instances = field.instances(0.0);
+    fn bg(sector: u8, scroll: f32) -> Bg {
+        Bg {
+            sector,
+            scroll,
+            time: 3.0,
+            streak: 1.2,
+        }
+    }
 
-        assert_eq!(instances.len(), BACKGROUND_QUAD_COUNT);
-        for instance in &instances {
-            assert!(instance.center[0] >= 0.0 && instance.center[0] < PLAYFIELD_WIDTH);
-            assert!(instance.center[1] >= 0.0 && instance.center[1] < PLAYFIELD_HEIGHT);
+    fn has(v: &[Instance], want: [f32; 2]) -> bool {
+        v.iter()
+            .any(|j| (j.center[0] - want[0]).abs() < 0.01 && (j.center[1] - want[1]).abs() < 0.01)
+    }
+
+    /// Parallax measured from the instances: every element of a layer at
+    /// scroll + 120 (2 s at 60 px/s) is found at its earlier position moved
+    /// down by `parallax · 120`, away from the screen edges.
+    #[test]
+    fn parallax_speeds_are_measurable() {
+        type LayerFn = fn(&Bg) -> Vec<Instance>;
+        let d = 120.0;
+        for sector in 1..=3 {
+            let layers: [(&str, LayerFn, f32); 3] =
+                [("b1", b1, P_B1), ("b3", b3, P_B3), ("grid", grid, P_B4)];
+            for (name, f, p) in layers {
+                let (a, b) = (f(&bg(sector, 1000.0)), f(&bg(sector, 1000.0 + d)));
+                let mut n = 0;
+                // Static parts (rails, the Core's perspective spokes) are
+                // skipped: they have no parallax to measure.
+                for i in a.iter().filter(|i| i.half[1] < 300.0 && !has(&b, i.center)) {
+                    let want = [i.center[0], i.center[1] + p * d];
+                    if !(100.0..700.0).contains(&want[1]) {
+                        continue;
+                    }
+                    n += 1;
+                    assert!(has(&b, want), "sector {sector} {name}: nothing at {want:?}");
+                }
+                assert!(
+                    n > 0 || name == "b1",
+                    "sector {sector} {name}: nothing measured"
+                );
+            }
+            let (a, b) = (stars(&bg(sector, 1000.0)), stars(&bg(sector, 1000.0 + d)));
+            for (shape, p) in [(CIRCLE, P_FAR), (CAPSULE, P_NEAR)] {
+                let mut n = 0;
+                for i in a.iter().filter(|i| i.id() == shape && i.half[0] > 0.5) {
+                    let want = [i.center[0], i.center[1] + p * d];
+                    if !(100.0..700.0).contains(&want[1]) {
+                        continue;
+                    }
+                    n += 1;
+                    assert!(
+                        has(&b, want),
+                        "sector {sector} stars {p}: nothing at {want:?}"
+                    );
+                }
+                assert!(n > 10, "sector {sector}: too few stars ({n})");
+            }
         }
     }
 
     #[test]
-    fn instances_move_as_scroll_y_advances() {
-        let field = Starfield::new();
-        let at_zero = field.instances(0.0);
-        let at_large = field.instances(PLAYFIELD_HEIGHT * 10.0);
-
-        // A large scroll distance must actually move at least one star --
-        // the whole point of "scrolls based on Game::scroll_y".
-        let moved = at_zero
-            .iter()
-            .zip(at_large.iter())
-            .any(|(a, b)| (a.center[1] - b.center[1]).abs() > 0.01);
-        assert!(moved, "background layers must move as scroll_y advances");
-    }
-
-    #[test]
-    fn instances_wrap_back_into_the_playfield_no_matter_how_far_scrolled() {
-        let field = Starfield::new();
-        for instance in field.instances(PLAYFIELD_HEIGHT * 1000.0 + 17.0) {
-            assert!(instance.center[1] >= 0.0 && instance.center[1] < PLAYFIELD_HEIGHT);
+    fn layers_are_pure_and_within_budget() {
+        for sector in 1..=3 {
+            for scroll in [0.0, 333.3, 12_345.6] {
+                let g = bg(sector, scroll);
+                assert_eq!(stars(&g), stars(&g));
+                assert_eq!(b3(&g), b3(&g));
+                assert!(b1(&g).len() <= 32, "B1 {}", b1(&g).len());
+                assert!(stars(&g).len() <= 320, "B2 {}", stars(&g).len());
+                let l2 = b3(&g).len() + grid(&g).len();
+                assert!(l2 <= 300, "sector {sector} L2 {l2}");
+            }
         }
     }
 
     #[test]
-    fn far_layer_scrolls_slower_than_near_layer_which_scrolls_slower_than_terrain() {
-        let field = Starfield::new();
-        let scroll_delta = 500.0;
-        let at_zero = field.instances(0.0);
-        let at_delta = field.instances(scroll_delta);
-
-        // Every entry in a given layer moves by the same amount modulo
-        // PLAYFIELD_HEIGHT (same scroll_y, same factor), regardless of
-        // that entry's own starting position, so the first quad in each
-        // layer's range is enough to read off that layer's actual shift.
-        let shift = |i: usize| -> f32 {
-            (at_delta[i].center[1] - at_zero[i].center[1]).rem_euclid(PLAYFIELD_HEIGHT)
-        };
-
-        let far_shift = shift(0);
-        let near_shift = shift(FAR_STAR_COUNT);
-        let terrain_shift = shift(FAR_STAR_COUNT + STAR_COUNT);
-
-        assert!(
-            far_shift < near_shift,
-            "far starfield ({far_shift}) should scroll slower than near starfield ({near_shift})"
-        );
-        assert!(
-            near_shift < terrain_shift,
-            "near starfield ({near_shift}) should scroll slower than terrain ({terrain_shift})"
-        );
+    fn stars_stay_within_two_px() {
+        for sector in 1..=3 {
+            for i in stars(&bg(sector, 777.0)) {
+                assert!(i.half[0] <= 1.0, "star radius {}", i.half[0]);
+            }
+        }
     }
 }

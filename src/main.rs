@@ -30,7 +30,7 @@ use megablast::audio::Audio;
 use megablast::events;
 use megablast::game::{Game, Input};
 use megablast::playtest::{Autopilot, Skill};
-use megablast::render::{RenderState, Renderer, CLEAR_COLOR};
+use megablast::render::{RenderState, Renderer};
 use megablast::{FIXED_DT, TICKS_PER_SECOND};
 
 const LOGICAL_WIDTH: u32 = 600;
@@ -260,6 +260,8 @@ impl ApplicationHandler for App {
         let attributes = Window::default_attributes()
             .with_title("megablast")
             .with_inner_size(LogicalSize::new(LOGICAL_WIDTH, LOGICAL_HEIGHT))
+            // ART_DIRECTION §7.7: scale 0.75 keeps LABEL text >= 8.25 px.
+            .with_min_inner_size(LogicalSize::new(450.0, 600.0))
             .with_resizable(true);
         // No display / no usable GPU: report and quit instead of panicking.
         let started = event_loop
@@ -319,14 +321,11 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 self.stats.frames += 1;
                 if let Some(renderer) = &mut self.renderer {
-                    let frame_events: Vec<_> =
-                        self.frame_events.iter().map(|(_, e)| e.clone()).collect();
                     renderer.render(
-                        CLEAR_COLOR,
                         &self.render_prev,
                         &self.game,
                         self.render_alpha,
-                        &frame_events,
+                        &self.frame_events,
                     );
                 }
                 self.frame_events.clear();
