@@ -266,29 +266,31 @@ Measured on the 4-CPU cloud box with llvmpipe: a steady 60.0 fps capped,
 ## The renderer seam (please keep it intact)
 
 `src/render/mod.rs` draws into any target, so headless tools use the exact
-renderer the game does:
+renderer the game does. Architecture, scenes and acceptance tests are in
+[RENDER.md](RENDER.md).
 
 ```rust
 pub struct FrameTarget<'a> { pub view: &'a wgpu::TextureView, pub width: u32, pub height: u32 }
 pub struct HeadlessOptions { pub force_fallback_adapter: bool }
 pub const HEADLESS_FORMAT: wgpu::TextureFormat; // Rgba8UnormSrgb
-pub const CLEAR_COLOR: wgpu::Color;
 
 impl Renderer {
-    pub fn new(window: Arc<Window>) -> Self;                                  // windowed (panics)
-    pub fn try_new(window: Arc<Window>) -> Result<Self, String>;              // windowed; main uses this
-    pub fn new_headless(options: HeadlessOptions) -> Result<Self, String>;   // no surface
-    pub fn render(&mut self, clear_color: wgpu::Color, prev: &RenderState,
-                  current: &Game, alpha: f32, frame_events: &[GameEvent]);   // window: acquire, render_to, present
-    pub fn render_to(&mut self, target: &FrameTarget, clear_color: wgpu::Color, prev: &RenderState,
-                     current: &Game, alpha: f32, frame_events: &[GameEvent]); // any target
-    pub fn advance_effects(&mut self, frame_events: &[GameEvent]);           // juice for an undrawn frame
-    pub fn format(&self) -> wgpu::TextureFormat;
-    pub fn device(&self) -> &wgpu::Device;
-    pub fn queue(&self) -> &wgpu::Queue;
-    pub fn adapter_info(&self) -> &wgpu::AdapterInfo;
-    pub fn resize(&mut self, new_size: PhysicalSize<u32>);                    // no-op headless
+    pub fn try_new(window: Arc<Window>) -> Result<Self, String>;            // windowed; main uses this
+    pub fn new_headless(options: HeadlessOptions) -> Result<Self, String>; // no surface
+    // v1 call shape main.rs still uses: adapts Game via SceneView::from_game.
+    pub fn render(&mut self, clear: wgpu::Color, prev: &RenderState, current: &Game,
+                  alpha: f32, frame_events: &[GameEvent]);
+    pub fn render_frame(&mut self, input: &FrameInput);                    // window: acquire, render_to_view, present
+    pub fn render_to_view(&mut self, target: &FrameTarget, input: &FrameInput); // THE drawing path
+    pub fn render_data(&mut self, target: &FrameTarget, data: &FrameData); // a prebuilt frame (snapshot scenes)
+    pub fn advance(&mut self, input: &FrameInput);                         // log events of an undrawn frame
+    pub fn effects(&self) -> EffectsLevel;                                 // MEGABLAST_REDUCE_MOTION=1 -> Reduced
+    pub fn last_stats(&self) -> FrameStats;                                // instances, coverage, drops, build ms
+    pub fn format/device/queue/adapter_info/resize(...);
 }
+
+// src/render/frame.rs: pure, no GPU types
+pub fn build_frame(input: &FrameInput, state: &FrameState, size: [u32; 2]) -> FrameData;
 
 // src/render/offscreen.rs
 impl OffscreenTarget {
@@ -298,11 +300,12 @@ impl OffscreenTarget {
 }
 ```
 
-Rule of thumb for render changes: put drawing in `render_to`, never in
-`render` (which only deals with the swapchain), and keep per-frame juice
-updates in `advance_effects` so stills match live play. HUD text scales
-with the target (physical px per logical px; 1.0 for the default 600x800
-window), so 2x snapshots and HiDPI windows keep the layout.
+Rules for render changes: draw only from `SceneView` inside `build_frame`
+(never read `src/game` outside `SceneView::from_game`); keep every effect a
+closed-form function of an event's age so stills match live play; route
+frames you simulate but do not draw through `advance`. Text is laid out in
+logical 600x800 px and scales with the letterbox, so 2x snapshots and HiDPI
+windows keep the layout.
 
 ## Baseline: the pre-redesign game (seeds 1..20)
 
