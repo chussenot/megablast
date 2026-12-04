@@ -994,7 +994,7 @@ Playing ─lives 0─► GameOver{RETRY | TITLE}
 | Shop | Until LAUNCH | 0.6 s input lockout; cursor on the top item (§6.4) |
 | Paused | Until RESUME / Back / Pause | Available in SectorIntro and all Playing sub-states. The sim is frozen |
 | GameOver | 2.0 s sequence (sim frozen, fade), then menu | RETRY starts a new run. Back does nothing here |
-| Victory | Tally plus Confirm | → Title |
+| Victory | Tally plus Confirm (accepted after 1.0 s, as in SectorClear: Fire is also Confirm) | → Title |
 
 **Restart without relaunching:** `Game::new_run(seed)` resets all run state and keeps
 `high_score` and `volume`. The seed for Title, Retry and Restart is

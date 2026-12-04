@@ -487,6 +487,9 @@ impl Game {
                 self.tick_playing(input, dt);
                 self.tick_intro_timer();
             }
+            // Fire is also Confirm: a player still firing at the boss must
+            // not dismiss the final tally on the frame it appears (§12).
+            GameState::Victory if self.state_ticks < flow::CLEAR_SKIP_TICKS => {}
             GameState::Title | GameState::Attract | GameState::Paused | GameState::Victory => {
                 self.tick_menu(input)
             }
