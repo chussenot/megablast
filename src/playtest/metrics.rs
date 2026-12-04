@@ -322,11 +322,6 @@ impl Recorder {
                 }
                 GameEvent::MegablastFired { .. } => self.level_mut(level).megablasts += 1,
                 GameEvent::Graze { .. } => self.level_mut(level).grazes += 1,
-                GameEvent::ChainMilestone { .. } => {
-                    let best = game.chain.best;
-                    let l = self.level_mut(level);
-                    l.best_chain = l.best_chain.max(best);
-                }
                 GameEvent::CreditCollected { value, .. } => {
                     self.credits_collected += value;
                     self.level_mut(level).credits_collected += value;
@@ -364,6 +359,8 @@ impl Recorder {
                 .filter(|b| (0.0..=PLAYFIELD_HEIGHT).contains(&b.y))
                 .count() as u32;
             let l = self.level_mut(level);
+            // Sampled every tick: a best chain between milestones counts.
+            l.best_chain = l.best_chain.max(game.chain.best);
             l.bullets_sum += on_screen as u64;
             l.bullets_peak = l.bullets_peak.max(on_screen);
             let bucket =
@@ -534,6 +531,20 @@ mod tests {
             attribute_hit(px, py, &[], &game),
             HitCause::Contact(Some(EnemyKind::Lancer))
         );
+    }
+
+    #[test]
+    fn best_chain_counts_between_milestones() {
+        // A chain of 7 never reaches the first milestone (10); the old
+        // recorder only sampled the best chain on milestones and said 0.
+        let mut game = Game::with_seed(2);
+        game.state = GameState::Playing(crate::game::PlayPhase::Waves);
+        let mut rec = Recorder::new();
+        let pre = rec.before(&game);
+        game.chain.count = 7;
+        game.chain.best = 7;
+        rec.after(pre, &game, &[]);
+        assert_eq!(rec.level_mut(game.sector as usize).best_chain, 7);
     }
 
     #[test]

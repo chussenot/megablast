@@ -712,6 +712,10 @@ mod tests {
         g.set_state(GameState::SectorClear);
         idle(&mut g, CLEAR_TICKS + 1);
         assert_eq!(g.state, GameState::Victory);
+        // Mashing Fire/Confirm through the last tally does not skip it.
+        press(&mut g, btn(|i| i.confirm = true));
+        assert_eq!(g.state, GameState::Victory);
+        idle(&mut g, CLEAR_SKIP_TICKS);
         press(&mut g, btn(|i| i.confirm = true));
         assert_eq!(g.state, GameState::Title);
         press(&mut g, btn(|i| i.confirm = true));

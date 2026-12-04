@@ -50,36 +50,62 @@ loop {
   skill => identical input sequence (tested).
 * **Menu**: pulses Fire. **Paused / GameOver / Victory**: presses nothing.
 * **Shop** (respects the shop's edge detection: press on one tick, release
-  on the next; never presses Up/Down, which *sell*). Policy, re-evaluated
-  every press from live state: final shop -> leave immediately; otherwise
-  next cannon tier if affordable -> Repair while HP <= 75 -> a drone (max
-  2) -> side shots -> an extra life -> Leave. Rear shot is never bought
-  (nothing attacks from below). Edit `shop_goal` to change it.
+  on the next; never presses Back, which *sells*). Policy per skill
+  (`shop_list`, §13 / §6.5), re-evaluated every press from live state:
+  final shop -> leave immediately; otherwise the first item of the
+  skill's list for this shop that is below its target level and
+  affordable, else Leave. Novice: cannon, Repair, Extra Ship. Average:
+  T2 + Repair + Drone + Magnet, then T3 + Repair + Wing + Tail + Extra
+  Ship. Expert: T2 + Wing + Drone + Tail + Repair, then T4 + Repair +
+  Capacitor + Drone #2 + Wing Lv2.
 * **Playing**: always fires. Each tick it scores the 9 moves (8 directions +
   stand still) with `score_move` over a short look-ahead and takes the
   best:
   * *danger*: bullets and enemies are extrapolated linearly (bullets carry
     their velocity; enemy velocity is estimated from last tick's
     positions) and the closest approach to the ship's path is solved
-    analytically per segment (no tunnelling between samples). A predicted
-    hit within the hit radius + safety margin costs 1000 (bullet) / 2500
-    (contact), scaled by urgency; a near miss costs up to 40.
+    analytically per segment (no tunnelling between samples). The hitbox
+    is the 3 px core (`player::CORE_RADIUS`) plus the skill's safety
+    margin. A predicted hit costs 1000 (bullet) / 2500 (contact; Bastions
+    are on the ground and never collide), scaled by urgency; a near miss
+    costs up to 40. Beams and pillars cost a share of a hit for every path
+    sample inside them, at the angle their sweep will have reached and only
+    while they can hurt (a telegraph is harmless until it goes active).
+  * *graze*: +60 x `graze_seek` per bullet the path brings inside the graze
+    band (20 px + r) without a predicted hit, up to 3.
   * *aim*: pull under the best target (bosses > turrets > weavers > divers
     > popcorn, nearer and lower first), led by the target's drift over the
     shot's flight time, plus aim noise.
-  * *position*: mild preference for the lower third, away from the walls.
+  * *plan*: the row planner (`plan_target`) sweeps every bullet's and
+    beam's crossing of the ship's row over `plan_s` seconds into a
+    (time x column) grid and floods it at ship speed. When staying put
+    would be hit and the nearest survivable column at the wall's moment is
+    more than 30 px away (a Shutter Wall gap, the far side of a Slag
+    Column), it replaces the aim, and moves that head the other way cost
+    400 (diagonals 60).
+  * *position*: mild preference for the lower third, away from the walls;
+    on a collection run, for the rows just above the collection line.
   * *pickups*: pull toward the nearest credit pickup, only while the
     current spot is safe.
+* **Megablast**: the novice presses it in a panic (a bullet within 40 px)
+  or when the hint is up; the average and expert, who graze on purpose,
+  only when every move is predicted to be hit, when the screen is dense
+  (>= 40 / 50 bullets), or when stocks are full and >= 20 / 12 bullets are
+  on screen (charge would otherwise overflow into score).
 * **Skills** differ only in numbers (`Skill::params`):
 
-| | reaction delay | look-ahead | samples | safety margin | aim noise | distraction |
-| --- | --- | --- | --- | --- | --- | --- |
-| novice | 34 ticks (~280 ms) | 0.25 s | 5 | 0 px | +-40 px | 25% |
-| average | 22 ticks (~180 ms) | 0.35 s | 7 | 3 px | +-18 px | 8% |
-| expert | 11 ticks (~90 ms) | 0.50 s | 10 | 6 px | +-4 px | 0% |
+| | reaction | look-ahead | margin | aim noise | distraction | prediction | graze | plan | collect line |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| novice | 30 ticks (250 ms) | 0.30 s | 9 px | +-40 px | 25% | 0.45 | 0 | 0.7 s | never |
+| average | 18 ticks (150 ms) | 0.35 s | 6 px | +-18 px | 8% | 0.70 | 0.4 | 1.2 s | 50% of windows |
+| expert | 10 ticks (83 ms) | 0.50 s | 4 px | +-4 px | 0% | 1.00 | 1.0 | 1.6 s | always |
 
   Reaction delay is a ring buffer of decided inputs. "Distraction" is the
   chance per 0.25 s window that bullets further than 90 px are ignored.
+  "Prediction" is the share of its own reaction time the bot compensates
+  for (it replays its queued inputs and drifts everything else); it is the
+  calibration knob, set so each skill's sector 1 lands on §13's sector 1
+  targets (see `PLAYTEST_REPORT.md`).
 
 **Extending it** when mechanics change (focus mode, bombs, ...): add the new
 thing to `View` (what the bot perceives), its cost/benefit to `score_move`

@@ -15,10 +15,17 @@
 //!    each enemy to its nearest same-kind position from the previous tick.
 //! 2. **Goals** (`Goals`): an aim column under the best target (with a
 //!    lead for its sideways drift, plus skill-dependent aim noise) and,
-//!    only when the current spot is safe, the nearest credit pickup.
+//!    only when the current spot is safe, the nearest credit pickup or a
+//!    trip above the collection line. A wall of bullets coming within
+//!    the skill's planning horizon overrides the aim with the column of
+//!    its gap ([`plan_target`]).
 //! 3. **Score** every one of the 9 moves (8 directions + stand still) with
 //!    [`score_move`] over a short look-ahead, and take the best (ties go
-//!    to the earlier entry of [`DIRECTIONS`], i.e. standing still).
+//!    to the earlier entry of [`DIRECTIONS`], i.e. standing still). Only
+//!    the 3 px core is a hitbox (§2.1): the bot dodges with the skill's
+//!    safety margin around it and, from average up, steers bullets into
+//!    the graze band (§5) on purpose. Beams are dodged where their sweep
+//!    will take them, and only while they can hurt.
 //! 4. **React late**: the chosen `Input` goes into a small ring buffer and
 //!    the one chosen `reaction_ticks` ago comes out -- the skill's input
 //!    latency.
@@ -33,8 +40,9 @@ use std::str::FromStr;
 
 use crate::game::collide::point_segment_distance;
 use crate::game::patterns::dir;
+use crate::game::scoring::GRAZE_RADIUS;
 use crate::game::{player, shop, weapons, Game, GameState, Input, Item, PickupKind, PlayPhase};
-use crate::game::{BeamKind, BeamState, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
+use crate::game::{BeamKind, BeamState, Hint, PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
 use crate::levels::EnemyKind;
 use crate::FIXED_DT;
 
@@ -82,38 +90,47 @@ impl Skill {
     /// The tuning knobs for this skill level (see [`SkillParams`]).
     pub fn params(self) -> SkillParams {
         match self {
-            // Reaction times per §13: 250 ms / 150 ms / 80 ms.
+            // Reaction times per §13: 250 ms / 150 ms / 80 ms. `prediction`
+            // is the calibration knob: it is set so each skill's S1 lands on
+            // §13's S1 targets (clear rate, hull hits); S2 and S3 are then
+            // measurements, not fits (PLAYTEST_REPORT.md).
             Skill::Novice => SkillParams {
                 reaction_ticks: 30,
                 lookahead_s: 0.3,
                 samples: 7,
-                safety_margin: 0.0,
+                safety_margin: 9.0,
                 aim_noise_px: 40.0,
                 distraction: 0.25,
                 focus_share: 0.5,
                 panic_px: 40.0,
                 density_trigger: 0,
-                prediction: 0.35,
+                prediction: 0.45,
                 collect_share: 0.0,
+                graze_seek: 0.0,
+                plan_s: 0.7,
+                hoard_release: None,
             },
             Skill::Average => SkillParams {
                 reaction_ticks: 18,
                 lookahead_s: 0.35,
                 samples: 7,
-                safety_margin: 3.0,
+                safety_margin: 6.0,
                 aim_noise_px: 18.0,
                 distraction: 0.08,
                 focus_share: 0.8,
                 panic_px: 40.0,
                 density_trigger: 40,
-                prediction: 0.6,
+                prediction: 0.7,
                 collect_share: 0.5,
+                graze_seek: 0.4,
+                plan_s: 1.2,
+                hoard_release: Some(20),
             },
             Skill::Expert => SkillParams {
                 reaction_ticks: 10,
                 lookahead_s: 0.5,
                 samples: 10,
-                safety_margin: 6.0,
+                safety_margin: 4.0,
                 aim_noise_px: 4.0,
                 distraction: 0.0,
                 focus_share: 0.85,
@@ -121,6 +138,9 @@ impl Skill {
                 density_trigger: 50,
                 prediction: 1.0,
                 collect_share: 1.0,
+                graze_seek: 1.0,
+                plan_s: 1.6,
+                hoard_release: Some(12),
             },
         }
     }
@@ -182,6 +202,16 @@ pub struct SkillParams {
     /// Share of decision windows in which the bot visits the collection
     /// line (§6.2, §13: never / sometimes / yes) when chips are worth it.
     pub collect_share: f32,
+    /// How much a path that grazes a bullet (§5) is worth, as a share of
+    /// `weights::GRAZE` (§13 graze seeking: no / opportunistic / yes).
+    pub graze_seek: f32,
+    /// Seconds of the row planner's horizon (`plan_target`): how far ahead
+    /// the bot looks for the gap in a wall of bullets (0 = off).
+    pub plan_s: f32,
+    /// With stocks at capacity (every new unit of charge overflows into
+    /// score, §4), cash out once this many bullets are on screen
+    /// (`None` = never).
+    pub hoard_release: Option<usize>,
 }
 
 /// Fixed scoring weights shared by every skill. Units are "points"; only
@@ -206,6 +236,14 @@ pub mod weights {
     pub const PICKUP: f32 = 1.0;
     /// Bonus for repeating last tick's move -- damps twitching.
     pub const HYSTERESIS: f32 = 1.5;
+    /// Bonus per bullet the path grazes without being hit (scaled by
+    /// `SkillParams::graze_seek`), capped at `GRAZE_CAP` bullets.
+    pub const GRAZE: f32 = 60.0;
+    pub const GRAZE_CAP: f32 = 3.0;
+    /// Penalty for a move that is not heading for the row planner's gap.
+    pub const PLAN: f32 = 400.0;
+    /// ...and for heading there diagonally.
+    pub const PLAN_DIAGONAL: f32 = 60.0;
 }
 
 /// Aim error below this many px counts as aligned (no jitter around it).
@@ -242,6 +280,8 @@ pub struct Mover {
     pub vy: f32,
     /// Collision radius.
     pub r: f32,
+    /// A bullet that already paid its graze (§5); unused for the rest.
+    pub grazed: bool,
 }
 
 impl Mover {
@@ -266,8 +306,46 @@ pub struct View {
     pub bullets: Vec<Mover>,
     pub enemies: Vec<SeenEnemy>,
     pub pickups: Vec<Mover>,
-    /// Telegraphed or active beams as capsules: (ax, ay, bx, by, half width).
-    pub beams: Vec<(f32, f32, f32, f32, f32)>,
+    /// Telegraphed or active beams and pillars.
+    pub beams: Vec<SeenBeam>,
+}
+
+/// A beam or pillar as the bot sees it: a capsule from `(x, y)` along
+/// `angle` (0 = up, clockwise), sweeping at `omega` rad/s while its origin
+/// drifts at `vx`/`vy` -- both estimated from last tick's geometry, so a
+/// sweeping beam is dodged where it will be, not where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SeenBeam {
+    pub pillar: bool,
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub angle: f32,
+    pub omega: f32,
+    pub length: f32,
+    pub half_width: f32,
+    /// Seconds until it can hurt (0 while active) and until it ends
+    /// (infinite while telegraphing: the active time is not on the beam).
+    pub from_s: f32,
+    pub until_s: f32,
+}
+
+impl SeenBeam {
+    /// Can it hurt `t` seconds from now?
+    pub fn live_at(&self, t: f32) -> bool {
+        (self.from_s..=self.until_s).contains(&t)
+    }
+
+    /// The capsule's segment `t` seconds from now.
+    pub fn segment_at(&self, t: f32) -> (f32, f32, f32, f32) {
+        let (x, y) = (self.x + self.vx * t, self.y + self.vy * t);
+        if self.pillar {
+            return (x, -100.0, x, PLAYFIELD_HEIGHT + 100.0);
+        }
+        let (dx, dy) = dir(self.angle + self.omega * t);
+        (x, y, x + dx * self.length, y + dy * self.length)
+    }
 }
 
 impl View {
@@ -282,6 +360,7 @@ impl View {
                 vx: b.vx,
                 vy: b.vy,
                 r: b.radius,
+                grazed: b.grazed,
             })
             .collect();
         let per_tick = 1.0 / FIXED_DT;
@@ -296,6 +375,7 @@ impl View {
                     vx: (e.x - e.prev_x) * per_tick,
                     vy: (e.y - e.prev_y) * per_tick,
                     r: e.radius,
+                    grazed: false,
                 },
             })
             .collect();
@@ -308,6 +388,7 @@ impl View {
                     vx: (b.x - b.prev_x) * per_tick,
                     vy: (b.y - b.prev_y) * per_tick,
                     r: b.radius,
+                    grazed: false,
                 },
             });
         }
@@ -320,21 +401,31 @@ impl View {
                 vx: p.vx,
                 vy: p.vy,
                 r: p.kind.radius(),
+                grazed: false,
             })
             .collect();
-        // shortcut: beams are frozen where they are now; a sweeping beam is
-        // treated as static, good enough to step out of its lane.
         let beams = game
             .beams
             .iter()
             .filter(|b| b.state != BeamState::Fading)
-            .map(|b| match b.kind {
-                BeamKind::Pillar => (b.x0, -100.0, b.x0, PLAYFIELD_HEIGHT + 100.0, b.width / 2.0),
-                BeamKind::Line => {
-                    let (dx, dy) = dir(b.angle);
-                    let (bx, by) = (b.x0 + dx * b.length, b.y0 + dy * b.length);
-                    (b.x0, b.y0, bx, by, b.width / 2.0)
-                }
+            .map(|b| SeenBeam {
+                pillar: b.kind == BeamKind::Pillar,
+                x: b.x0,
+                y: b.y0,
+                vx: (b.x0 - b.prev_x0) * per_tick,
+                vy: (b.y0 - b.prev_y0) * per_tick,
+                angle: b.angle,
+                omega: (b.angle - b.prev_angle) * per_tick,
+                length: b.length,
+                half_width: b.width / 2.0,
+                from_s: match b.state {
+                    BeamState::Telegraph => b.duration.saturating_sub(b.ticks) as f32 * FIXED_DT,
+                    _ => 0.0,
+                },
+                until_s: match b.state {
+                    BeamState::Telegraph => f32::INFINITY,
+                    _ => b.duration.saturating_sub(b.ticks) as f32 * FIXED_DT,
+                },
             })
             .collect();
         Self {
@@ -365,6 +456,8 @@ pub struct Lookahead {
     pub horizon_s: f32,
     pub samples: usize,
     pub safety_margin: f32,
+    /// Share of `weights::GRAZE` a grazing path earns.
+    pub graze_seek: f32,
 }
 
 impl From<&SkillParams> for Lookahead {
@@ -373,6 +466,7 @@ impl From<&SkillParams> for Lookahead {
             horizon_s: p.lookahead_s,
             samples: p.samples.max(1),
             safety_margin: p.safety_margin,
+            graze_seek: p.graze_seek,
         }
     }
 }
@@ -389,11 +483,15 @@ pub struct MoveScore {
     pub position: f32,
     /// Pull toward the chosen pickup (<= 0).
     pub pickup: f32,
+    /// Bullets the path grazes without a predicted hit (>= 0).
+    pub graze: f32,
+    /// Row planner: this move is not heading for the gap (<= 0).
+    pub plan: f32,
 }
 
 impl MoveScore {
     pub fn total(&self) -> f32 {
-        self.aim + self.position + self.pickup - self.danger
+        self.aim + self.position + self.pickup + self.graze + self.plan - self.danger
     }
 }
 
@@ -427,27 +525,50 @@ pub fn score_move(view: &View, dir: (i8, i8), goals: &Goals, look: &Lookahead) -
     let path = ship_path(view.player_x, view.player_y, dir, look);
     let seg_dt = look.horizon_s / look.samples as f32;
 
+    // Only the 3 px core can be hit (§2.1); the safety margin is the
+    // skill's slack on top of it.
+    let core = player::CORE_RADIUS + look.safety_margin;
     let mut danger = 0.0;
+    let mut grazes = 0.0f32;
     for b in &view.bullets {
-        let r = player::PLAYER_RADIUS + b.r + look.safety_margin;
-        danger += threat(&path, seg_dt, b, r, weights::BULLET_HIT, look);
+        let r = core + b.r;
+        let (d, hit) = threat(&path, seg_dt, b, r, weights::BULLET_HIT, look);
+        danger += d;
+        if !hit && !b.grazed && look.graze_seek > 0.0 {
+            let (min_d, _) = sweep(&path, seg_dt, b, 0.0);
+            // Aim for the inner part of the band: the game counts it once
+            // the bullet is inside GRAZE_RADIUS + r of the core (§5).
+            if min_d < GRAZE_RADIUS + b.r - 2.0 {
+                grazes += 1.0;
+            }
+        }
     }
     for e in &view.enemies {
-        let r = player::PLAYER_RADIUS + e.mover.r + look.safety_margin;
-        danger += threat(&path, seg_dt, &e.mover, r, weights::CONTACT_HIT, look);
+        // Bastions are on the ground: no contact (§2.2).
+        if e.kind == Some(EnemyKind::Bastion) {
+            continue;
+        }
+        let r = core + e.mover.r;
+        danger += threat(&path, seg_dt, &e.mover, r, weights::CONTACT_HIT, look).0;
     }
-    // A beam lane is a wall: every path sample inside it costs a share of
-    // a hit (urgency-scaled), so the quickest way out scores best.
-    for &(ax, ay, bx, by, hw) in &view.beams {
-        let r = hw + player::PLAYER_RADIUS + look.safety_margin;
+    // A beam lane is a wall: every path sample inside it, where the beam
+    // will be by then, costs a share of a hit (urgency-scaled), so the
+    // quickest way out scores best.
+    for beam in &view.beams {
+        let r = beam.half_width + core;
         let inside: f32 = path
             .iter()
             .enumerate()
-            .filter(|&(_, &(x, y))| point_segment_distance(x, y, ax, ay, bx, by) < r)
+            .filter(|&(i, &(x, y))| {
+                let t = i as f32 * seg_dt;
+                let (ax, ay, bx, by) = beam.segment_at(t);
+                beam.live_at(t) && point_segment_distance(x, y, ax, ay, bx, by) < r
+            })
             .map(|(i, _)| 1.0 - 0.6 * (i as f32 * seg_dt / look.horizon_s).clamp(0.0, 1.0))
             .sum();
         danger += 2.0 * weights::BULLET_HIT * inside / path.len() as f32;
     }
+    let graze = weights::GRAZE * look.graze_seek * grazes.min(weights::GRAZE_CAP);
 
     let aim = match goals.aim_x {
         Some(ax) => {
@@ -480,7 +601,7 @@ pub fn score_move(view: &View, dir: (i8, i8), goals: &Goals, look: &Lookahead) -
                 y: p.y * PICKUP_DY_SCALE,
                 vx: p.vx,
                 vy: p.vy * PICKUP_DY_SCALE,
-                r: p.r,
+                ..p
             };
             let scaled_path: Vec<(f32, f32)> = path
                 .iter()
@@ -498,6 +619,8 @@ pub fn score_move(view: &View, dir: (i8, i8), goals: &Goals, look: &Lookahead) -
         aim,
         position,
         pickup,
+        graze,
+        plan: 0.0,
     }
 }
 
@@ -579,7 +702,7 @@ fn sweep(path: &[(f32, f32)], seg_dt: f32, m: &Mover, radius: f32) -> (f32, Opti
 }
 
 /// Danger from one mover: a hit (urgency-scaled `hit_weight`) or a
-/// near-miss gradient.
+/// near-miss gradient; the flag says a hit was predicted.
 fn threat(
     path: &[(f32, f32)],
     seg_dt: f32,
@@ -587,22 +710,172 @@ fn threat(
     radius: f32,
     hit_weight: f32,
     look: &Lookahead,
-) -> f32 {
+) -> (f32, bool) {
     // Cheap reject: can't come within reach during the horizon at all.
     let (x0, y0) = path[0];
     let reach = (m.vx.hypot(m.vy) + player::SPEED) * look.horizon_s + radius + weights::NEAR_BAND;
     if (m.x - x0).abs() > reach || (m.y - y0).abs() > reach {
-        return 0.0;
+        return (0.0, false);
     }
     let (min_d, first_hit) = sweep(path, seg_dt, m, radius);
     if let Some(t) = first_hit {
         let urgency = 1.0 - 0.6 * (t / look.horizon_s).clamp(0.0, 1.0);
-        hit_weight * urgency
+        (hit_weight * urgency, true)
     } else if min_d < radius + weights::NEAR_BAND {
-        weights::NEAR_MISS * (1.0 - (min_d - radius) / weights::NEAR_BAND)
+        let near = weights::NEAR_MISS * (1.0 - (min_d - radius) / weights::NEAR_BAND);
+        (near, false)
     } else {
-        0.0
+        (0.0, false)
     }
+}
+
+/// Seconds per slot and px per column of the row planner.
+const PLAN_DT: f32 = 0.05;
+const PLAN_COL: f32 = 5.0;
+/// Columns the planner's target is moved into an opening past its edge.
+const PLAN_INSET: usize = 3;
+/// Plans closer than this are left to the local dodge (and the aim).
+const PLAN_MIN_DX: f32 = 30.0;
+
+/// The row planner: the column to head for so a wall of bullets does not
+/// catch the ship on its current row within `horizon_s`.
+///
+/// The local look-ahead holds one direction for well under a second, so a
+/// wall with its gap 250 px away (Shutter Wall, §10.2) looks equally fatal
+/// in every direction until it is too late to reach the gap. Here every
+/// bullet's (and beam's) crossing of the ship's row is swept into a
+/// (time slot x column) grid. If staying in the current column survives
+/// the horizon there is nothing to plan (`None`); otherwise the free cells
+/// are flooded at ship speed slot by slot, and the answer is the column
+/// nearest the ship among those still alive at the narrowest slot (the
+/// most blocked columns: the wall itself; or the deepest slot reached if
+/// nothing survives), preferring the side of the previous plan `prefer`.
+/// The bot steers for it while the local look-ahead times the crossing
+/// (e.g. waits at the edge of one gap for the row to pass, then dashes).
+pub fn plan_target(view: &View, horizon_s: f32, margin: f32, prefer: Option<f32>) -> Option<f32> {
+    if horizon_s <= 0.0 {
+        return None;
+    }
+    let cols = (PLAYFIELD_WIDTH / PLAN_COL) as usize;
+    let slots = (horizon_s / PLAN_DT).ceil() as usize;
+    let py = view.player_y;
+    let col_x = |c: usize| (c as f32 + 0.5) * PLAN_COL;
+    // blocked[k * cols + c]: column c is deadly during slot k (1-based).
+    let mut blocked = vec![false; (slots + 1) * cols];
+    for c in 0..cols {
+        if !(player::MIN_X..=player::MAX_X).contains(&col_x(c)) {
+            for k in 0..=slots {
+                blocked[k * cols + c] = true;
+            }
+        }
+    }
+    for b in &view.bullets {
+        let r = player::CORE_RADIUS + b.r + margin;
+        // When is the bullet within r of the row?
+        let (ta, tb) = if b.vy.abs() < 1e-3 {
+            if (b.y - py).abs() > r {
+                continue;
+            }
+            (0.0, horizon_s)
+        } else {
+            let t1 = (py - r - b.y) / b.vy;
+            let t2 = (py + r - b.y) / b.vy;
+            (t1.min(t2), t1.max(t2))
+        };
+        if tb < 0.0 || ta > horizon_s {
+            continue;
+        }
+        for k in 1..=slots {
+            let (s0, s1) = ((k - 1) as f32 * PLAN_DT, k as f32 * PLAN_DT);
+            let (u0, u1) = (ta.max(s0), tb.min(s1));
+            if u0 > u1 {
+                continue;
+            }
+            let (xa, xb) = (b.x + b.vx * u0, b.x + b.vx * u1);
+            let lo = ((xa.min(xb) - r) / PLAN_COL).floor().max(0.0) as usize;
+            let hi = (((xa.max(xb) + r) / PLAN_COL).ceil() as usize).min(cols);
+            for c in lo..hi {
+                blocked[k * cols + c] = true;
+            }
+        }
+    }
+    for beam in &view.beams {
+        let r = beam.half_width + player::CORE_RADIUS + margin;
+        for k in (1..=slots).filter(|&k| beam.live_at(k as f32 * PLAN_DT)) {
+            let (ax, ay, bx, by) = beam.segment_at(k as f32 * PLAN_DT);
+            for c in 0..cols {
+                if point_segment_distance(col_x(c), py, ax, ay, bx, by) < r {
+                    blocked[k * cols + c] = true;
+                }
+            }
+        }
+    }
+
+    let start = ((view.player_x / PLAN_COL) as usize).min(cols - 1);
+    if (1..=slots).all(|k| !blocked[k * cols + start]) {
+        return None;
+    }
+    // Spread at ship speed through free cells, one slot at a time...
+    let step = (player::SPEED * PLAN_DT / PLAN_COL).floor() as usize;
+    let around = |c: usize| c.saturating_sub(step)..=(c + step).min(cols - 1);
+    let mut reach = vec![vec![false; cols]];
+    reach[0][start] = true;
+    for k in 1..=slots {
+        let mut next = vec![false; cols];
+        for c in (0..cols).filter(|&c| reach[k - 1][c]) {
+            for n in around(c) {
+                next[n] |= !blocked[k * cols + n];
+            }
+        }
+        if !next.contains(&true) {
+            break;
+        }
+        reach.push(next);
+    }
+    // ...keep only cells that lead to the deepest slot reached...
+    for k in (1..reach.len() - 1).rev() {
+        for c in 0..cols {
+            reach[k][c] &= around(c).any(|n| reach[k + 1][n]);
+        }
+    }
+    // ...and at the narrowest moment (the slot with the most blocked
+    // columns: the wall itself), take the live column nearest to the ship,
+    // a little inside its opening when the opening is wide enough.
+    let walled = |k: usize| {
+        blocked[k * cols..(k + 1) * cols]
+            .iter()
+            .filter(|&&b| b)
+            .count()
+    };
+    // If nothing survives the whole horizon, the deepest slot reached is
+    // the best there is.
+    let k = if reach.len() > slots {
+        (1..reach.len()).rev().max_by_key(|&k| walled(k))?
+    } else {
+        reach.len() - 1
+    };
+    let tight = &reach[k];
+    // Nearest, counting columns on the side of the previous plan at half
+    // distance so two equally good openings do not make it dither.
+    let cost = |c: usize| {
+        let d = c.abs_diff(start) as f32 * PLAN_COL;
+        let same_side =
+            prefer.is_some_and(|p| (p - view.player_x) * (col_x(c) - view.player_x) > 0.0);
+        if same_side {
+            d * 0.5
+        } else {
+            d
+        }
+    };
+    let c = (0..cols)
+        .filter(|&c| tight[c])
+        .min_by(|&a, &b| cost(a).total_cmp(&cost(b)))?;
+    let inner = (1..=PLAN_INSET)
+        .rev()
+        .map(|k| if c > start { c + k } else { c.wrapping_sub(k) })
+        .find(|&n| n < cols && tight[n])
+        .unwrap_or(c);
+    Some(col_x(inner))
 }
 
 /// How much the bot wants a given enemy as its target (higher = better).
@@ -625,6 +898,8 @@ pub struct Decision {
     pub goals: Goals,
     pub scores: [MoveScore; 9],
     pub chosen: usize,
+    /// The row planner's target column, if a wall was coming.
+    pub plan_x: Option<f32>,
 }
 
 /// Tiny deterministic PRNG (SplitMix64): the bot's only randomness, kept
@@ -659,34 +934,63 @@ pub enum ShopGoal {
 /// The canonical item order (the shop's top-to-bottom list).
 pub const SHOP_ITEMS: [Item; 8] = Item::ALL;
 
-/// The bot's purchase policy, in priority order:
-///
-/// 1. Final shop (sector == `LAST_LEVEL`): leave -- that ends the run.
-/// 2. Next cannon tier (damage is what clears sectors).
-/// 3. Repair while the hull is damaged.
-/// 4. A drone (up to 2).
-/// 5. Wing guns.
-/// 6. An extra ship.
-/// 7. Leave.
+/// One shop visit's shopping list: `(item, level to buy it up to)`, in
+/// priority order. Repair's level is the hull, Extra Ship's the lives.
+pub type ShopList = &'static [(Item, u8)];
+
+/// §13 shop policies, after `sector` (1 = shop 1, 2 = shop 2), following
+/// §6.5's builds:
+/// * novice -- "cannon first, then Repair";
+/// * average -- balanced: T2 + Drone + Magnet, then T3 + Wing + Tail with
+///   the hull topped up;
+/// * expert -- plays to the encounters: T2 + Wing (Skiff trains) + Drone +
+///   Tail (Risers), then T3 + T4 + Capacitor + a second Drone.
+pub fn shop_list(skill: Skill, sector: u8) -> ShopList {
+    use Item::*;
+    match (skill, sector) {
+        (Skill::Novice, _) => &[(MainCannon, 3), (Repair, 3), (ExtraShip, 5)],
+        (Skill::Average, 1) => &[(MainCannon, 2), (Repair, 2), (Drone, 1), (Magnet, 1)],
+        (Skill::Average, _) => &[
+            (MainCannon, 3),
+            (Repair, 3),
+            (WingGuns, 1),
+            (TailGun, 1),
+            (ExtraShip, 5),
+        ],
+        (Skill::Expert, 1) => &[
+            (MainCannon, 2),
+            (WingGuns, 1),
+            (Drone, 1),
+            (TailGun, 1),
+            (Repair, 3),
+        ],
+        (Skill::Expert, _) => &[
+            (MainCannon, 4),
+            (Repair, 2),
+            (Capacitor, 1),
+            (Drone, 2),
+            (Repair, 3),
+            (WingGuns, 2),
+        ],
+    }
+}
+
+/// The bot's purchase policy: the final shop (sector == `LAST_LEVEL`)
+/// leaves at once -- that ends the run; otherwise the first entry of
+/// [`shop_list`] below its level that is affordable, else Leave.
 ///
 /// Prices and limits come from the sim (`Game::item_price`), re-read
 /// every press, so the bot walks down the list as credits run out.
 /// Never sells.
-pub fn shop_goal(game: &Game) -> ShopGoal {
+pub fn shop_goal(game: &Game, skill: Skill) -> ShopGoal {
     if game.sector as usize >= LAST_LEVEL {
         return ShopGoal::Leave;
     }
     let affordable = |item| game.item_price(item).is_ok_and(|p| p <= game.credits);
-    [
-        Item::MainCannon,
-        Item::Repair,
-        Item::Drone,
-        Item::WingGuns,
-        Item::ExtraShip,
-    ]
-    .into_iter()
-    .find(|&item| affordable(item))
-    .map_or(ShopGoal::Leave, ShopGoal::Buy)
+    shop_list(skill, game.sector)
+        .iter()
+        .find(|&&(item, upto)| game.item_level(item).0 < upto && affordable(item))
+        .map_or(ShopGoal::Leave, |&(item, _)| ShopGoal::Buy(item))
 }
 
 #[derive(Debug, Clone)]
@@ -709,6 +1013,8 @@ pub struct Autopilot {
     pulse_high: bool,
     shop_pulses: u32,
     last_decision: Option<Decision>,
+    /// The row planner's last target column.
+    plan_x: Option<f32>,
 }
 
 impl Autopilot {
@@ -735,6 +1041,7 @@ impl Autopilot {
             pulse_high: false,
             shop_pulses: 0,
             last_decision: None,
+            plan_x: None,
         }
     }
 
@@ -807,7 +1114,7 @@ impl Autopilot {
         let goal = if self.shop_pulses > SHOP_PULSE_LIMIT {
             ShopGoal::Leave
         } else {
-            shop_goal(game)
+            shop_goal(game, self.skill)
         };
         let target = match goal {
             ShopGoal::Buy(item) => Item::ALL.iter().position(|&i| i == item).unwrap_or(0) as u8,
@@ -868,11 +1175,31 @@ impl Autopilot {
             }
         }
 
+        // A wall coming: head for its gap, whatever the aim says.
+        let target = plan_target(&view, self.params.plan_s, look.safety_margin, self.plan_x);
+        self.plan_x = target;
+        let plan = target
+            .map(|x| x - view.player_x)
+            .filter(|dx| dx.abs() > PLAN_MIN_DX);
+        if let Some(dx) = plan {
+            goals.aim_x = Some(view.player_x + dx);
+        }
         let mut scores = [MoveScore::default(); 9];
         let mut best = 0;
         let mut best_total = f32::NEG_INFINITY;
         for (i, &dir) in DIRECTIONS.iter().enumerate() {
             scores[i] = score_move(&view, dir, &goals, &look);
+            if let Some(dx) = plan {
+                // Wrong way: a lot. Diagonal: a little (it crosses at
+                // 71% of the speed).
+                scores[i].plan = if dx.signum() != dir.0 as f32 {
+                    -weights::PLAN
+                } else if dir.1 != 0 {
+                    -weights::PLAN_DIAGONAL
+                } else {
+                    0.0
+                };
+            }
             let mut total = scores[i].total();
             if i == self.last_dir {
                 total += weights::HYSTERESIS;
@@ -887,6 +1214,7 @@ impl Autopilot {
             goals,
             scores,
             chosen: best,
+            plan_x: target,
         });
 
         let (dx, dy) = DIRECTIONS[best];
@@ -901,7 +1229,7 @@ impl Autopilot {
             down: dy > 0,
             fire: true,
             focus: boss_fight && self.focus_ok && scores[best].danger < SAFE_DANGER,
-            megablast: self.wants_megablast(game, &view),
+            megablast: self.wants_megablast(game, &view, scores[best].danger),
             ..Input::default()
         }
     }
@@ -941,21 +1269,40 @@ impl Autopilot {
         view.enemies.iter_mut().for_each(|e| drift(&mut e.mover));
     }
 
-    /// §13 Megablast policy: panic (a bullet within `panic_px`) or a
-    /// density trigger, with a stock in hand and no shockwave running.
-    fn wants_megablast(&self, game: &Game, view: &View) -> bool {
+    /// §13 Megablast policy, with a stock in hand, a ship that can be hit
+    /// and no shockwave running:
+    /// * panic -- the novice when a bullet is within `panic_px` (or the
+    ///   Megablast hint is up); the others, who graze on purpose, only when
+    ///   every move is predicted to be hit (`best_danger`);
+    /// * density -- at least `density_trigger` bullets on screen;
+    /// * hoarding -- stocks full, so every new unit of charge overflows
+    ///   into score (`hoard_release`): cash out on a modest crowd.
+    fn wants_megablast(&self, game: &Game, view: &View, best_danger: f32) -> bool {
         let mb = &game.megablast;
-        if mb.stocks == 0 || mb.shockwave.is_some() || !game.state.is_playing() {
+        if mb.stocks == 0
+            || mb.shockwave.is_some()
+            || !game.state.is_playing()
+            || !game.player.vulnerable()
+        {
             return false;
         }
         let (px, py) = (view.player_x, view.player_y);
-        let panic = view
-            .bullets
-            .iter()
-            .any(|b| (b.x - px).hypot(b.y - py) - b.r < self.params.panic_px);
-        let dense =
-            self.params.density_trigger > 0 && view.bullets.len() >= self.params.density_trigger;
-        panic || dense
+        let panic = if self.params.graze_seek > 0.0 {
+            best_danger >= 0.5 * weights::BULLET_HIT
+        } else {
+            matches!(game.hint, Some((Hint::Megablast, _)))
+                || view
+                    .bullets
+                    .iter()
+                    .any(|b| (b.x - px).hypot(b.y - py) - b.r < self.params.panic_px)
+        };
+        let n = view.bullets.len();
+        let dense = self.params.density_trigger > 0 && n >= self.params.density_trigger;
+        let hoard = self
+            .params
+            .hoard_release
+            .is_some_and(|min| mb.stocks >= mb.capacity && n >= min);
+        panic || dense || hoard
     }
 
     /// Column under the best target: on-screen enemies above the ship,
@@ -1069,6 +1416,7 @@ mod tests {
             vx: 0.0,
             vy: 180.0,
             r: 3.0,
+            grazed: false,
         });
         let look = Lookahead::from(&Skill::Expert.params());
         let goals = Goals::default();
@@ -1093,6 +1441,7 @@ mod tests {
                 vx: 2000.0,
                 vy: 0.0,
                 r: 3.0,
+                grazed: false,
             }],
             ..View::default()
         };
@@ -1100,6 +1449,7 @@ mod tests {
             horizon_s: 0.4,
             samples: 2,
             safety_margin: 0.0,
+            graze_seek: 0.0,
         };
         let stay = score_move(&view, (0, 0), &Goals::default(), &look);
         assert!(stay.danger >= weights::BULLET_HIT * 0.4, "{stay:?}");
@@ -1209,5 +1559,134 @@ mod tests {
         for s in Skill::ALL {
             assert_eq!(s.name().parse::<Skill>(), Ok(s));
         }
+    }
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    /// A Shutter Wall row (§10.2): orbs every 22 px, a gap around x 146.
+    fn wall(y: f32) -> Vec<Mover> {
+        (0..27)
+            .filter(|i| !(5..=7).contains(i))
+            .map(|i| Mover {
+                x: 14.0 + 22.0 * i as f32,
+                y,
+                vx: 0.0,
+                vy: 120.0,
+                r: 6.0,
+                grazed: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn planner_points_at_the_gap_of_a_wall() {
+        let mut view = View {
+            player_x: 400.0,
+            player_y: 700.0,
+            bullets: wall(560.0),
+            ..View::default()
+        };
+        let x = plan_target(&view, 1.6, 4.0, None).expect("a wall is coming");
+        assert!((120.0..172.0).contains(&x), "gap is around x 146, got {x}");
+        // Already in the gap: nothing to plan.
+        view.player_x = 146.0;
+        assert_eq!(plan_target(&view, 1.6, 4.0, None), None);
+        // Beyond the horizon: nothing to plan either.
+        view.player_x = 400.0;
+        assert_eq!(plan_target(&view, 0.5, 4.0, None), None);
+    }
+
+    #[test]
+    fn only_grazing_skills_are_drawn_to_the_graze_band() {
+        // A bullet falling 12 px to the side of the ship: inside the graze
+        // band (20 + r), well outside the core.
+        let view = View {
+            player_x: 300.0,
+            player_y: 700.0,
+            bullets: vec![Mover {
+                x: 312.0,
+                y: 640.0,
+                vx: 0.0,
+                vy: 200.0,
+                r: 3.0,
+                grazed: false,
+            }],
+            ..View::default()
+        };
+        let stay =
+            |skill: Skill| score_move(&view, (0, 0), &Goals::default(), &(&skill.params()).into());
+        assert_eq!(stay(Skill::Novice).graze, 0.0);
+        assert!(stay(Skill::Expert).graze > stay(Skill::Average).graze);
+        assert!(stay(Skill::Average).graze > 0.0);
+        assert!(
+            stay(Skill::Expert).danger <= weights::NEAR_MISS,
+            "no hit predicted"
+        );
+    }
+
+    #[test]
+    fn a_sweeping_beam_is_dodged_where_it_will_be() {
+        // A line beam from (300, 100) pointing down-left, sweeping toward
+        // the ship below it at 1 rad/s: harmless now, deadly in 0.3 s.
+        let beam = SeenBeam {
+            x: 300.0,
+            y: 100.0,
+            angle: std::f32::consts::PI + 0.3,
+            omega: -1.0,
+            length: 1000.0,
+            half_width: 10.0,
+            until_s: f32::INFINITY,
+            ..SeenBeam::default()
+        };
+        let mut view = View {
+            player_x: 300.0,
+            player_y: 700.0,
+            beams: vec![beam],
+            ..View::default()
+        };
+        let look = Lookahead::from(&Skill::Expert.params());
+        assert!(score_move(&view, (0, 0), &Goals::default(), &look).danger > 100.0);
+        // Not yet live (still telegraphing past the look-ahead): no danger.
+        view.beams[0].from_s = 5.0;
+        assert_eq!(
+            score_move(&view, (0, 0), &Goals::default(), &look).danger,
+            0.0
+        );
+    }
+
+    #[test]
+    fn expert_threads_a_shutter_wall_in_a_live_game() {
+        // Three rows, gaps at A6 -> B17 -> A6 like the Warden's: the expert
+        // has to cross 250 px between rows and must not be hit.
+        let mut game = Game::with_seed(9);
+        game.state = GameState::Playing(crate::game::PlayPhase::Waves);
+        game.player.x = 450.0;
+        game.player.y = 700.0;
+        let row = |y: f32, x0: f32, gap: usize, count: usize| {
+            (0..count)
+                .filter(move |i| i.abs_diff(gap) > 1)
+                .map(move |i| {
+                    crate::game::Bullet::new(
+                        crate::game::BulletKind::Orb,
+                        x0 + 22.0 * i as f32,
+                        y,
+                        0.0,
+                        120.0,
+                    )
+                })
+        };
+        game.enemy_bullets.extend(row(300.0, 14.0, 6, 27));
+        game.enemy_bullets.extend(row(180.0, 25.0, 17, 26));
+        game.enemy_bullets.extend(row(60.0, 14.0, 6, 27));
+        let mut bot = Autopilot::new(9, Skill::Expert);
+        let hull = game.player.hull;
+        for _ in 0..720 {
+            let input = bot.input(&game);
+            game.tick(&input, FIXED_DT);
+        }
+        assert_eq!(game.player.hull, hull, "expert was caught by the wall");
     }
 }

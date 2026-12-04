@@ -213,7 +213,7 @@ impl Game {
         while self.reveal_tally_line() {}
     }
 
-    /// Extra ships at 250,000 and 700,000; at 5 lives, 50,000 instead
+    /// Extra ships at 250,000 and 400,000; at 5 lives, 50,000 instead
     /// (§11).
     pub(crate) fn check_extends(&mut self) {
         while let Some(&at) = EXTENDS.get(self.extends as usize) {
@@ -248,7 +248,7 @@ impl Game {
 }
 
 /// Extend thresholds (§11).
-pub const EXTENDS: [u32; 2] = [250_000, 700_000];
+pub const EXTENDS: [u32; 2] = [250_000, 400_000];
 
 #[cfg(test)]
 mod tests {
@@ -345,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn extends_at_250k_and_700k_then_score_at_five_lives() {
+    fn extends_at_250k_and_400k_then_score_at_five_lives() {
         let mut g = Game::with_seed(1);
         g.lives = 4;
         g.add_score(249_999);
@@ -354,10 +354,14 @@ mod tests {
         g.add_score(1);
         g.check_extends();
         assert_eq!(g.lives, 5);
-        g.add_score(450_000);
+        g.add_score(149_999);
+        g.check_extends();
+        assert_eq!(g.lives, 5);
+        assert_eq!(g.score, 399_999, "no second extend yet");
+        g.add_score(1);
         g.check_extends();
         assert_eq!(g.lives, 5, "capped at 5");
-        assert_eq!(g.score, 750_000, "+50,000 instead");
+        assert_eq!(g.score, 450_000, "+50,000 instead");
         let n = g
             .events
             .iter()

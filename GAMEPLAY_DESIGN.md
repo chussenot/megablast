@@ -952,8 +952,9 @@ x = 300 + 100·sin(0.35t). Loop 12.0 s, ≈ 305 bullets:
 
 **Final tally (Victory):** sector tallies + lives remaining × 50,000 + leftover credits × 50.
 
-**Extra ships:** at **250,000** and **700,000** points (the average player reaches them early in
-S2 and midway through S3). At 5 lives, an extend gives 50,000 instead.
+**Extra ships:** at **250,000** and **400,000** points (the average player reaches them early in
+S2 and midway through S3; the second was 700,000 until the QA balance pass measured the average
+bot at ~315k after S2 and ~370k midway through S3, see `PLAYTEST_REPORT.md`). At 5 lives, an extend gives 50,000 instead.
 
 **Expected totals (cleared runs).** Assuming a mean chain multiplier of 2.0 / 2.0 / 2.2 per
 sector for the average player and 3.0 / 3.3 / 3.5 for the expert: average ≈ 175k + 324k + 523k +
@@ -993,7 +994,7 @@ Playing ─lives 0─► GameOver{RETRY | TITLE}
 | Shop | Until LAUNCH | 0.6 s input lockout; cursor on the top item (§6.4) |
 | Paused | Until RESUME / Back / Pause | Available in SectorIntro and all Playing sub-states. The sim is frozen |
 | GameOver | 2.0 s sequence (sim frozen, fade), then menu | RETRY starts a new run. Back does nothing here |
-| Victory | Tally plus Confirm | → Title |
+| Victory | Tally plus Confirm (accepted after 1.0 s, as in SectorClear: Fire is also Confirm) | → Title |
 
 **Restart without relaunching:** `Game::new_run(seed)` resets all run state and keeps
 `high_score` and `volume`. The seed for Title, Retry and Restart is
@@ -1030,7 +1031,7 @@ jitter and decision noise come from its own RNG, seeded by `BotConfig.seed` and 
 | Final score (cleared runs) | — | 1.0–1.4 M | 2.2–3.0 M |
 
 **Hull budget check (average):** 3 + 5 + 6 = 14 hits per run, against 9 (3 ships) + 3 (250k
-extend) + 3 (700k extend) + ~2 Repairs = 17. Hull-hit targets are medians among runs that reach
+extend) + 3 (400k extend) + ~2 Repairs = 17. Hull-hit targets are medians among runs that reach
 the sector.
 
 **Run length (average):** S1 = 125 s of waves + 2 gate + 3 WARNING/entrance + 44 fight + 3.5
@@ -1220,7 +1221,7 @@ all are additive to the frozen contract.
 | 11 | **Sector scripts S2 and S3** (data only) | Totals 166 / 1,337 / 61,900 and 197 / 1,749 / 84,800; triggers increase; every group is fully explicit |
 | 12b | **Sentinel and Crucible** | Phase thresholds clamp overflow; dead parts skip their slots; timeout; defeat reaches the tally with 0 lost pickups |
 | 12c | **Megalith** (Overload included) | Overload at 20% P3; invulnerable for its 6 s; budget ≤ 220 |
-| 13 | **Tally, rank, extends, high score, attract replay** | Rank arithmetic; extends at 250k / 700k; `RunEnded`; replay hash identical |
+| 13 | **Tally, rank, extends, high score, attract replay** | Rank arithmetic; extends at 250k / 400k (was 700k); `RunEnded`; replay hash identical |
 | 14 | **Event coverage and determinism** | A full seeded bot run emits every `GameEvent` variant; the state hash is identical twice; two `BotConfig` seeds diverge |
 
 **v1 bugs to fix along the way** (from the audit):

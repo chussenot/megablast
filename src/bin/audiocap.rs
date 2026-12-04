@@ -6,6 +6,9 @@
 //! audiocap [--seed N] [--skill S] [--seconds S] [--out FILE.wav]
 //! ```
 //!
+//! stderr lists every music change and stinger (warning, clear, gameover,
+//! victory) with its time and game state.
+//!
 //! Same arguments => the same file: the simulation, the bot and the mixer
 //! are all deterministic, and nothing here reads a clock.
 
@@ -72,9 +75,21 @@ fn main() -> ExitCode {
         events.extend(game.events.drain(..).map(|e| (game.world_ticks, e)));
         director.update(&game, &events, &mut commands);
         for c in commands.drain(..) {
-            if let Command::Music(m) = c {
-                let t = tick as f64 / f64::from(TICKS_PER_SECOND);
-                eprintln!("audiocap: {t:7.2} s  {:?} -> music {m:?}", game.state);
+            let t = tick as f64 / f64::from(TICKS_PER_SECOND);
+            match &c {
+                Command::Music(m) => {
+                    eprintln!("audiocap: {t:7.2} s  {:?} -> music {m:?}", game.state)
+                }
+                // The stingers: the cue sequence QA checks (AUDIO.md).
+                Command::Play { sound, .. }
+                    if matches!(
+                        sound,
+                        Cue::Warning | Cue::Clear | Cue::GameOver | Cue::Victory
+                    ) =>
+                {
+                    eprintln!("audiocap: {t:7.2} s  {:?} -> stinger {sound:?}", game.state)
+                }
+                _ => {}
             }
             mixer.apply(c);
         }
