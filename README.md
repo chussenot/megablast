@@ -54,3 +54,9 @@ sequential waves, using git worktrees, `pact` (file leases +
 messaging), and `bd` (issue tracking). Retrospective, including where
 the coordination held and where it didn't:
 [Megablast Coordination Audit](https://claude.ai/code/artifact/818d328c-9e06-48f6-aae6-841e823d31a0).
+
+## Fonts
+
+Bundled under the SIL Open Font License 1.1 (licences in `assets/fonts/`):
+Orbitron (The Orbitron Project Authors), Share Tech Mono (Carrois Type
+Design) and Chakra Petch (The Chakra Petch Project Authors).

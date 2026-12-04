@@ -82,6 +82,12 @@ pub const NAMES: &[&str] = &[
     "boss_overload_focus",
     "focus_graze",
     "stress",
+    "hud_states_1",
+    "hud_states_2",
+    "hud_states_3",
+    "letterbox_1000x700",
+    "hidpi_1200x1600",
+    "min_450x600",
 ];
 
 pub fn build(name: &str) -> Option<BuiltScene> {
@@ -92,6 +98,12 @@ pub fn build(name: &str) -> Option<BuiltScene> {
         "focus_graze" => focus_graze(),
         "showcase" => showcase(),
         "stress" => stress(),
+        "hud_states_1" => hud_states(1),
+        "hud_states_2" => hud_states(2),
+        "hud_states_3" => hud_states(3),
+        "letterbox_1000x700" => sized(hud_states(2), [1000, 700]),
+        "hidpi_1200x1600" => sized(hud_states(2), [1200, 1600]),
+        "min_450x600" => sized(hud_states(2), [450, 600]),
         _ => return None,
     })
 }
@@ -490,4 +502,176 @@ fn gallery() -> BuiltScene {
         );
     }
     b
+}
+
+fn sized(mut b: BuiltScene, size: [u32; 2]) -> BuiltScene {
+    b.size = size;
+    b
+}
+
+fn sentinel() -> BossView {
+    BossView {
+        kind: BossKind::Sentinel,
+        x: 300.0,
+        y: 170.0,
+        prev_x: 300.0,
+        prev_y: 170.0,
+        phase: 1,
+        phase_count: 2,
+        phase_hp: 260,
+        phase_max_hp: 400,
+        invulnerable: false,
+        overload: None,
+        telegraph: None,
+        timeout_ticks_left: 400,
+        parts: vec![
+            boss_part(0, PartKind::Core, 300.0, 170.0, 26.0),
+            boss_part(1, PartKind::Emitter, 250.0, 178.0, 16.0),
+            boss_part(2, PartKind::Emitter, 350.0, 178.0, 16.0),
+        ],
+        entrance_progress: 1.0,
+        defeat_progress: 0.0,
+    }
+}
+
+fn boss_part(id: u32, kind: PartKind, x: f32, y: f32, r: f32) -> PartView {
+    PartView {
+        id,
+        kind,
+        x,
+        y,
+        prev_x: x,
+        prev_y: y,
+        radius: r,
+        hp: 100,
+        max_hp: 100,
+        alive: true,
+        telegraph: None,
+    }
+}
+
+/// HUD states (step 4). 1: hull 3, empty meter, capacity 1, live chain,
+/// the Focus hint, EXTEND. 2: hull 2 just lost, meter 50%, 1 of 2 stocks,
+/// a broken chain, the Sentinel with pips, the ESCAPE countdown. 3: hull 1,
+/// full meter with 3 of 3 stocks, Megalith OVERLOAD, the ship at the
+/// bottom-left so the hull group fades to α 0.3.
+fn hud_states(n: u8) -> BuiltScene {
+    let mut s = base(1800);
+    s.state = ViewState::Playing;
+    let mut events = Vec::new();
+    match n {
+        1 => {
+            s.chain = ChainView {
+                count: 37,
+                multiplier: 3,
+                timer: 70,
+                window: 120,
+                best: 37,
+                frozen: false,
+            };
+            s.hint = Some((Hint::Focus, 120));
+            s.score = 48_250;
+            events.push((1750, SceneEvent::Extend));
+            s.lives = 4;
+        }
+        2 => {
+            s.state = ViewState::Boss;
+            s.sector = 2;
+            s.sector_name = "FOUNDRY WARD".into();
+            s.player.hull = 2;
+            s.megablast.meter = 500.0;
+            s.megablast.stocks = 1;
+            s.megablast.capacity = 2;
+            s.boss = Some(sentinel());
+            events.push((1790, SceneEvent::ChainBroken { count: 52 }));
+            events.push((
+                1785,
+                SceneEvent::PlayerHit {
+                    x: 300.0,
+                    y: 700.0,
+                    hull_left: 2,
+                },
+            ));
+            events.push((1797, SceneEvent::CreditCollected { value: 5 }));
+        }
+        _ => {
+            s.state = ViewState::Boss;
+            s.sector = 3;
+            s.sector_name = "THE CORE".into();
+            s.player.hull = 1;
+            s.player.x = 40.0;
+            s.player.y = 770.0;
+            s.player.prev_x = 40.0;
+            s.player.prev_y = 770.0;
+            s.megablast.meter = 1000.0;
+            s.megablast.stocks = 3;
+            s.megablast.capacity = 3;
+            s.megablast.full = true;
+            s.boss = Some(megalith(3));
+            s.lives = 1;
+        }
+    }
+    let mut b = BuiltScene::new(s);
+    b.events = events;
+    b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::hud::{FIELD_BOTTOM, FIELD_TOP};
+    use crate::render::layers::Layer;
+    use crate::render::shapes::quad_bounds;
+    use crate::render::text::{fallback_chars, font_system, TextLayer};
+
+    /// §6.1: every UI string any scene emits shapes entirely in its own
+    /// face, with no fallback and no `.notdef`.
+    #[test]
+    fn every_ui_string_has_glyphs_in_its_face() {
+        let mut fs = font_system();
+        for name in NAMES {
+            for t in build(name).unwrap().frame().texts {
+                let bad = fallback_chars(&mut fs, &t.text, t.style);
+                assert!(
+                    bad.is_empty(),
+                    "{name}: {:?} in {:?} falls back for {bad:?}",
+                    t.text,
+                    t.style
+                );
+            }
+        }
+    }
+
+    /// §8 step 4: no L11 quad or HUD text inside the field (y 76-744)
+    /// during play, so nothing in the HUD can sit over a bullet.
+    #[test]
+    fn hud_stays_out_of_the_field() {
+        for name in ["hud_states_1", "hud_states_2", "hud_states_3", "showcase"] {
+            let data = build(name).unwrap().frame();
+            for inst in &data.instances[data.range(Layer::L11, Layer::L11).start as usize
+                ..data.range(Layer::L11, Layer::L11).end as usize]
+            {
+                let (off, ext) = quad_bounds(inst.shape, inst.half, inst.p);
+                let r = (ext[0] * inst.rot.sin()).abs() + (ext[1] * inst.rot.cos()).abs();
+                let (y0, y1) = (inst.center[1] + off[1] - r, inst.center[1] + off[1] + r);
+                assert!(
+                    y1 <= FIELD_TOP + 2.0 || y0 >= FIELD_BOTTOM - 2.0,
+                    "{name}: {inst:?}"
+                );
+            }
+            for t in data.texts.iter().filter(|t| t.layer == TextLayer::Hud) {
+                let bottom = t.y + t.style.spec().line * t.scale;
+                assert!(bottom <= FIELD_TOP || t.y >= FIELD_BOTTOM, "{name}: {t:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ship_at_the_bottom_left_fades_the_hull_group() {
+        let data = build("hud_states_3").unwrap().frame();
+        let hull = data.texts.iter().find(|t| t.text == "HULL").unwrap();
+        assert!((hull.color.alpha() - 0.3).abs() < 0.01, "{:?}", hull.color);
+        let mega = data.texts.iter().find(|t| t.text == "MEGABLAST").unwrap();
+        assert!(mega.color.alpha() > 0.99);
+    }
 }

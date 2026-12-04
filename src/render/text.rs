@@ -129,18 +129,59 @@ impl TextItem {
     }
 }
 
-/// Font database for the text layers. Step 4 replaces the system scan
-/// with the bundled OFL faces.
+/// The three bundled OFL faces (§6.1, §7.11; licences beside them).
+const FONTS: [&[u8]; 3] = [
+    include_bytes!("../../assets/fonts/Orbitron-Variable.ttf"),
+    include_bytes!("../../assets/fonts/ShareTechMono-Regular.ttf"),
+    include_bytes!("../../assets/fonts/ChakraPetch-SemiBold.ttf"),
+];
+
+/// Font database for the text layers: only the bundled faces, no system
+/// scan, so text renders identically everywhere (§7.11).
 pub fn font_system() -> glyphon::FontSystem {
-    glyphon::FontSystem::new()
+    let mut db = glyphon::fontdb::Database::new();
+    for bytes in FONTS {
+        db.load_font_source(glyphon::fontdb::Source::Binary(std::sync::Arc::new(bytes)));
+    }
+    glyphon::FontSystem::new_with_locale_and_db("en-US".into(), db)
+}
+
+impl Face {
+    pub fn family_name(self) -> &'static str {
+        match self {
+            Face::Orbitron => "Orbitron",
+            Face::ShareTechMono => "Share Tech Mono",
+            Face::ChakraPetch => "Chakra Petch",
+        }
+    }
+
+    /// Average advance per char in em, measured from the bundled faces at
+    /// their style weights (tracking excluded). Used to place quads next
+    /// to text in the pure builder, which never shapes.
+    fn advance_em(self) -> f32 {
+        match self {
+            Face::Orbitron => ADV_ORBITRON,
+            Face::ShareTechMono => ADV_MONO,
+            Face::ChakraPetch => ADV_CHAKRA,
+        }
+    }
+}
+
+const ADV_ORBITRON: f32 = 0.75;
+const ADV_MONO: f32 = 0.54;
+const ADV_CHAKRA: f32 = 0.58;
+
+/// Approximate laid-out width of `text` in `style`, logical px.
+/// shortcut: average advance, not shaping; good to a few px for caps and
+/// digits, which is all the HUD places quads against.
+pub fn approx_width(text: &str, style: TextStyle) -> f32 {
+    let spec = style.spec();
+    let n = text.chars().count() as f32;
+    n * spec.size * (spec.face.advance_em() + spec.tracking)
 }
 
 fn family(face: Face) -> glyphon::Family<'static> {
-    match face {
-        Face::Orbitron => glyphon::Family::SansSerif,
-        Face::ShareTechMono => glyphon::Family::Monospace,
-        Face::ChakraPetch => glyphon::Family::SansSerif,
-    }
+    glyphon::Family::Name(face.family_name())
 }
 
 /// Shapes `text` in `style` at logical size (glyphon scales it).
@@ -195,5 +236,91 @@ impl ShapeCache {
         self.entries
             .get(&(text.to_string(), style))
             .map(|(b, w, _)| (b, *w))
+    }
+}
+
+/// The font id `face` resolves to in `fs`.
+pub fn face_id(fs: &glyphon::FontSystem, face: Face) -> Option<glyphon::fontdb::ID> {
+    fs.db()
+        .faces()
+        .find(|f| f.families.iter().any(|(n, _)| n == face.family_name()))
+        .map(|f| f.id)
+}
+
+/// Chars of `text` that shape to another face or to `.notdef` in `style`
+/// (the §6.1 glyph-coverage rule).
+pub fn fallback_chars(fs: &mut glyphon::FontSystem, text: &str, style: TextStyle) -> Vec<char> {
+    let want = face_id(fs, style.spec().face);
+    let buffer = shape(fs, text, style);
+    let mut bad = Vec::new();
+    for run in buffer.layout_runs() {
+        for g in run.glyphs {
+            if Some(g.font_id) != want || g.glyph_id == 0 {
+                bad.extend(run.text[g.start..g.end].chars());
+            }
+        }
+    }
+    bad
+}
+
+/// Summed glyph alpha of `text` rasterised at `weight` in `face` (the §8
+/// step-4 ink-coverage check).
+pub fn ink(fs: &mut glyphon::FontSystem, text: &str, face: Face, weight: u16, size: f32) -> f64 {
+    let mut buffer = glyphon::Buffer::new(fs, glyphon::Metrics::new(size, size * 1.2));
+    buffer.set_size(None, None);
+    let attrs = glyphon::Attrs::new()
+        .family(family(face))
+        .weight(glyphon::Weight(weight));
+    buffer.set_text(text, &attrs, glyphon::Shaping::Advanced, None);
+    buffer.shape_until_scroll(fs, false);
+    let mut swash = glyphon::SwashCache::new();
+    let mut sum = 0.0;
+    for run in buffer.layout_runs() {
+        for g in run.glyphs {
+            let key = g.physical((0.0, 0.0), 1.0).cache_key;
+            if let Some(img) = swash.get_image_uncached(fs, key) {
+                sum += img.data.iter().map(|&a| a as f64 / 255.0).sum::<f64>();
+            }
+        }
+    }
+    sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_faces_load_without_a_system_scan() {
+        let fs = font_system();
+        assert_eq!(fs.db().faces().count(), 3);
+        for face in [Face::Orbitron, Face::ShareTechMono, Face::ChakraPetch] {
+            assert!(face_id(&fs, face).is_some(), "{face:?}");
+        }
+    }
+
+    #[test]
+    fn orbitron_800_inks_at_least_a_quarter_more_than_400() {
+        let mut fs = font_system();
+        let heavy = ink(&mut fs, "MEGABLAST SECTOR", Face::Orbitron, 800, 44.0);
+        let light = ink(&mut fs, "MEGABLAST SECTOR", Face::Orbitron, 400, 44.0);
+        assert!(heavy >= 1.25 * light, "800 {heavy} vs 400 {light}");
+    }
+
+    #[test]
+    fn approx_width_is_within_a_tenth_of_shaped_width() {
+        let mut fs = font_system();
+        for (style, t) in [
+            (TextStyle::NumM, "1,250"),
+            (TextStyle::Label, "SECTOR 2 · FOUNDRY WARD"),
+            (TextStyle::DisplayM, "OVERLOAD"),
+        ] {
+            let real = width(&shape(&mut fs, t, style));
+            let est = approx_width(t, style);
+            assert!(
+                (est - real).abs() <= 0.1 * real + 2.0,
+                "{t}: {est} vs {real}"
+            );
+        }
     }
 }

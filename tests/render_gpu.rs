@@ -77,9 +77,9 @@ fn step1_sector_scenes_clear_to_the_sector_void() {
     let b = scenes::build("showcase").unwrap();
     let img = render(&mut r, &b, [600, 800]);
     assert!(
-        img.close(2, 790, palette::ambient(1).void, 1),
+        img.close(2, 400, palette::ambient(1).void, 1),
         "{:?}",
-        img.at(2, 790)
+        img.at(2, 400)
     );
 }
 
@@ -95,7 +95,8 @@ fn step3_every_bullet_centre_is_white() {
         let img = render(&mut r, &b, [600, 800]);
         let mut cores = 0;
         for bl in &b.scene.enemy_bullets {
-            if !(0.0..600.0).contains(&bl.x) || !(0.0..800.0).contains(&bl.y) {
+            // The HUD edge bands draw above bullets by design (C3).
+            if !(0.0..600.0).contains(&bl.x) || !(76.0..744.0).contains(&bl.y) {
                 continue;
             }
             let overlapped = b.scene.enemy_bullets.iter().any(|o| {
@@ -296,7 +297,7 @@ fn step3_colour_blind_simulations_keep_the_bullet_signature() {
                     std::ptr::eq(o, bl)
                         || (o.x - bl.x).hypot(o.y - bl.y) > 2.0 * (o.radius + bl.radius) + 12.0
                 });
-                if !isolated || !(20.0..580.0).contains(&bl.x) || !(20.0..780.0).contains(&bl.y) {
+                if !isolated || !(20.0..580.0).contains(&bl.x) || !(90.0..730.0).contains(&bl.y) {
                     continue;
                 }
                 let (x, y) = (bl.x.round() as u32, bl.y.round() as u32);
@@ -314,6 +315,78 @@ fn step3_colour_blind_simulations_keep_the_bullet_signature() {
                 checked >= 20,
                 "{name} {cvd}: only {checked} bullets checked"
             );
+        }
+    }
+}
+
+// ---------------------------------------------------------------- step 4
+
+/// Bounding box (physical px) of bright pixels (L > 0.2) in a physical
+/// region.
+fn ink_box(img: &Image, r: [u32; 4]) -> Option<[u32; 4]> {
+    let mut b: Option<[u32; 4]> = None;
+    for y in r[1]..r[3] {
+        for x in r[0]..r[2] {
+            if lum(linear(img.at(x, y))) > 0.2 {
+                let e = b.get_or_insert([x, y, x, y]);
+                *e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
+            }
+        }
+    }
+    b
+}
+
+#[test]
+fn step4_letterbox_and_hidpi_match_the_scaled_capture() {
+    let Some(mut r) = renderer() else { return };
+    let b = scenes::build("hud_states_2").unwrap();
+    let base = render(&mut r, &b, [600, 800]);
+    // Logical HUD crops: score, centre slot, credits, hull, megablast.
+    let crops: [[f32; 4]; 5] = [
+        [0.0, 0.0, 200.0, 40.0],
+        [200.0, 0.0, 400.0, 44.0],
+        [500.0, 26.0, 600.0, 48.0],
+        [0.0, 750.0, 120.0, 790.0],
+        [400.0, 750.0, 600.0, 790.0],
+    ];
+    for size in [[1000u32, 700u32], [1200, 1600]] {
+        let img = render(&mut r, &b, size);
+        let s = (size[0] as f32 / 600.0).min(size[1] as f32 / 800.0);
+        let (vw, vh) = ((600.0 * s) as u32, (800.0 * s) as u32);
+        let (vx, vy) = ((size[0] - vw) / 2, (size[1] - vh) / 2);
+        if size == [1000, 700] {
+            assert_eq!((vx, vw, vh), (237, 525, 700));
+            for x in [5, 236, 763, 995] {
+                assert!(
+                    img.close(x, 350, palette::LETTERBOX, 1),
+                    "bar at {x}: {:?}",
+                    img.at(x, 350)
+                );
+            }
+        }
+        for c in crops {
+            let phys = c.map(|v| v * s);
+            let region = [
+                vx + phys[0] as u32,
+                vy + phys[1] as u32,
+                vx + phys[2] as u32,
+                vy + phys[3] as u32,
+            ];
+            let got = ink_box(&img, region).expect("ink in crop");
+            let want = ink_box(&base, c.map(|v| v as u32)).expect("ink in base crop");
+            let scaled = [
+                vx as f32 + want[0] as f32 * s,
+                vy as f32 + want[1] as f32 * s,
+                vx as f32 + (want[2] + 1) as f32 * s - 1.0,
+                vy as f32 + (want[3] + 1) as f32 * s - 1.0,
+            ];
+            for i in 0..4 {
+                assert!(
+                    // ±1 logical px.
+                    (got[i] as f32 - scaled[i]).abs() <= s.max(1.0) + 0.01,
+                    "{size:?} crop {c:?}: ink box {got:?} vs scaled {scaled:?}"
+                );
+            }
         }
     }
 }
