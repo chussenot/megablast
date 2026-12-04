@@ -147,7 +147,17 @@ impl Boss {
         });
         let v = LEGACY_BULLET_SPEED;
         match pattern {
-            0 => bullets.push(super::enemies::aimed(self.x, self.y, player.0, player.1, v)),
+            0 => {
+                let a = super::patterns::aim(self.x, self.y, player.0, player.1);
+                let (dx, dy) = super::patterns::dir(a);
+                bullets.push(Bullet::new(
+                    BulletKind::Pellet,
+                    self.x,
+                    self.y,
+                    dx * v,
+                    dy * v,
+                ));
+            }
             1 => {
                 let slot = super::PLAYFIELD_WIDTH / 10.0;
                 for i in (0..10).filter(|&i| i != 5) {

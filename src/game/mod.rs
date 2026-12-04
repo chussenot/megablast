@@ -12,6 +12,7 @@ pub mod enemies;
 pub mod flow;
 pub mod megablast;
 pub mod menu;
+pub mod patterns;
 pub mod pickups;
 pub mod player;
 pub mod scoring;
@@ -455,15 +456,17 @@ impl Game {
         let target = (self.player.x, self.player.y);
         // Enemy fire, telegraphs and boss clocks freeze under a shockwave.
         let frozen = self.megablast.shockwave.is_some();
-        enemies::update(
-            &mut self.enemies,
-            &mut self.enemy_bullets,
+        let mut world = enemies::World {
+            emitter: patterns::Emitter {
+                bullets: &mut self.enemy_bullets,
+                telemetry: &mut self.telemetry,
+                player: target,
+            },
+            events: &mut self.events,
             scroll_dy,
-            target,
-            frozen,
-            dt,
-            &mut self.events,
-        );
+            fire_frozen: frozen,
+        };
+        enemies::update(&mut self.enemies, &mut world, dt);
         self.cull_enemies();
         let defeated = self.state == GameState::Playing(PlayPhase::BossDefeated);
         if let Some(boss) = self.boss.as_mut().filter(|_| !defeated && !frozen) {
@@ -477,8 +480,11 @@ impl Game {
         for (kind, x, y) in self.scheduler.due(self.scroll_y) {
             let id = self.next_id();
             self.stats.spawned += 1;
-            self.enemies
-                .push(enemies::spawn(id, kind, x, y, target.0, target.1));
+            let def = levels::defaults(self.sector);
+            let path = enemies::default_path(kind);
+            let e =
+                enemies::spawn_with(id, kind, (x, y), Edge::Top, path, def, levels::Ov::NONE, 0);
+            self.enemies.push(e);
             self.events.push(GameEvent::EnemySpawned {
                 id,
                 kind,
@@ -626,8 +632,14 @@ impl Game {
         e.hp -= dmg;
         e.hit_flash = 4;
         if e.hp > 0.0 {
-            let (id, kind, x, y) = (e.id, e.kind, e.x, e.y);
-            self.events.push(GameEvent::EnemyDamaged { id, kind, x, y });
+            let quiet = e
+                .last_damaged
+                .is_some_and(|t| e.age < t + enemies::DAMAGED_EVENT_TICKS);
+            if !quiet {
+                e.last_damaged = Some(e.age);
+                let (id, kind, x, y) = (e.id, e.kind, e.x, e.y);
+                self.events.push(GameEvent::EnemyDamaged { id, kind, x, y });
+            }
             return;
         }
         let e = self.enemies.remove(i);
