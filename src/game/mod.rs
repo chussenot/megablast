@@ -43,6 +43,21 @@ pub const PLAYFIELD_WIDTH: f32 = 600.0;
 pub const PLAYFIELD_HEIGHT: f32 = 800.0;
 
 const CONTACT_DAMAGE: f32 = 25.0;
+/// Shots are culled outside [−16, 616]×[−16, 816] (§3).
+const SHOT_CULL_MARGIN: f32 = 16.0;
+/// Bullets are culled 24 px + r outside the field, or after 12 s (§8 rule 8).
+const BULLET_CULL_MARGIN: f32 = 24.0;
+const BULLET_LIFETIME: u16 = 12 * 120;
+/// Enemies are culled 48 px outside after entering, or 12 s without
+/// entering (§7.3 rule 4).
+const ENEMY_CULL_MARGIN: f32 = 48.0;
+const ENEMY_ENTRY_LIMIT: u32 = 12 * 120;
+/// Chips are lost below this y (§6.2).
+const PICKUP_LOST_Y: f32 = 820.0;
+/// Vacuum homing speed (§6.2).
+const VACUUM_SPEED: f32 = 900.0;
+/// BossDefeated lingers this long after the explosion chain.
+const DEFEAT_LINGER_TICKS: u32 = 120;
 const BULLET_DAMAGE: f32 = 10.0;
 const STARTING_LIVES: u8 = 3;
 pub const DEFAULT_VOLUME: u8 = 8;
@@ -384,7 +399,7 @@ impl Game {
         );
         weapons::advance_shots(&mut self.player_shots, dt);
         self.player_shots
-            .retain(|s| s.y > -32.0 && s.y < PLAYFIELD_HEIGHT + 32.0);
+            .retain(|s| inside(s.x, s.y, SHOT_CULL_MARGIN));
 
         let target = (self.player.x, self.player.y);
         enemies::update(
@@ -396,23 +411,15 @@ impl Game {
             dt,
             &mut self.events,
         );
-        if let Some(boss) = &mut self.boss {
+        self.cull_enemies();
+        let defeated = self.state == GameState::Playing(PlayPhase::BossDefeated);
+        if let Some(boss) = self.boss.as_mut().filter(|_| !defeated) {
             boss.legacy_update(&mut self.enemy_bullets, target, &mut self.events);
         }
         enemies::advance_bullets(&mut self.enemy_bullets, dt);
-        self.enemy_bullets.retain(|b| {
-            b.y > -32.0
-                && b.y < PLAYFIELD_HEIGHT + 32.0
-                && b.x > -32.0
-                && b.x < PLAYFIELD_WIDTH + 32.0
-        });
-        for p in &mut self.pickups {
-            p.prev_x = p.x;
-            p.prev_y = p.y;
-            p.y += p.vy * dt;
-            p.age = p.age.saturating_add(1);
-        }
-        self.pickups.retain(|p| p.y < PLAYFIELD_HEIGHT + 32.0);
+        self.enemy_bullets
+            .retain(|b| inside(b.x, b.y, BULLET_CULL_MARGIN + b.radius) && b.age < BULLET_LIFETIME);
+        self.advance_pickups(dt);
 
         for (kind, x, y) in self.scheduler.due(self.scroll_y) {
             let id = self.next_id();
@@ -437,9 +444,54 @@ impl Game {
             self.set_state(GameState::Playing(PlayPhase::Boss));
         }
 
-        self.resolve_collisions();
+        if !defeated {
+            self.resolve_collisions();
+        }
         self.collect_pickups();
         self.check_boss_defeated();
+        self.tick_boss_defeated();
+    }
+
+    /// Removes enemies that left the field after entering it, or never
+    /// entered within `ENEMY_ENTRY_LIMIT` ticks (§7.3 rule 4).
+    fn cull_enemies(&mut self) {
+        let mut escaped = Vec::new();
+        self.enemies.retain(|e| {
+            let gone = (e.entered && !inside(e.x, e.y, ENEMY_CULL_MARGIN))
+                || (!e.entered && e.age > ENEMY_ENTRY_LIMIT);
+            if gone {
+                escaped.push((e.id, e.kind));
+            }
+            !gone
+        });
+        for (id, kind) in escaped {
+            self.events.push(GameEvent::EnemyEscaped { id, kind });
+        }
+    }
+
+    /// Chips fall; during a vacuum every pickup homes on the ship.
+    fn advance_pickups(&mut self, dt: f32) {
+        let vacuum = self.state == GameState::Playing(PlayPhase::BossDefeated);
+        let (px, py) = (self.player.x, self.player.y);
+        for p in &mut self.pickups {
+            p.prev_x = p.x;
+            p.prev_y = p.y;
+            p.age = p.age.saturating_add(1);
+            if vacuum {
+                p.homing = true;
+                let (dx, dy) = (px - p.x, py - p.y);
+                let d = dx.hypot(dy).max(f32::EPSILON);
+                p.vx = VACUUM_SPEED * dx / d;
+                p.vy = VACUUM_SPEED * dy / d;
+                let step = (VACUUM_SPEED * dt).min(d);
+                p.x += dx / d * step;
+                p.y += dy / d * step;
+            } else {
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+            }
+        }
+        self.pickups.retain(|p| p.y <= PICKUP_LOST_Y);
     }
 
     fn tick_shop(&mut self, input: &Input) {
@@ -484,6 +536,23 @@ impl Game {
         }
     }
 
+    /// Clears everything a sector leaves behind and rewinds the scroll
+    /// (§9.1: fixes the v1 level-2 spawn-all bug).
+    fn reset_arena(&mut self) {
+        self.scroll_y = 0.0;
+        self.enemies.clear();
+        self.enemy_bullets.clear();
+        self.beams.clear();
+        self.player_shots.clear();
+        self.pickups.clear();
+        self.edge_warnings.clear();
+        self.boss = None;
+        self.chain = Chain {
+            best: 0,
+            ..Chain::default()
+        };
+    }
+
     /// LAUNCH: the next sector, or Victory after the last.
     fn launch(&mut self) {
         self.events.push(GameEvent::ShopLaunched);
@@ -495,6 +564,7 @@ impl Game {
                 self.sector = next as u8;
                 self.sector_name = "FOUNDRY WARD";
                 self.scroll_speed = script.scroll_speed;
+                self.reset_arena();
                 self.scheduler = waves::Scheduler::new(script);
                 self.events.push(GameEvent::SectorStarted {
                     sector: self.sector,
@@ -617,11 +687,12 @@ impl Game {
             lives_left: self.lives,
         });
         self.player.respawn();
-        self.events.push(GameEvent::PlayerRespawned {
-            x: self.player.x,
-            y: self.player.y,
-        });
-        if self.lives == 0 {
+        if self.lives > 0 {
+            self.events.push(GameEvent::PlayerRespawned {
+                x: self.player.x,
+                y: self.player.y,
+            });
+        } else {
             self.events.push(GameEvent::GameOver {
                 score: self.score,
                 sector: self.sector,
@@ -652,12 +723,16 @@ impl Game {
     }
 
     fn check_boss_defeated(&mut self) {
-        let Some(boss) = &self.boss else { return };
+        if self.state == GameState::Playing(PlayPhase::BossDefeated) {
+            return;
+        }
+        let Some(boss) = &mut self.boss else { return };
         if boss.phase_hp > 0.0 {
             return;
         }
+        boss.phase_hp = 0.0;
+        boss.invulnerable = true;
         let (kind, x, y) = (boss.kind, boss.x, boss.y);
-        self.boss = None;
         self.score += 5000;
         self.events.push(GameEvent::BossDefeated {
             boss: kind,
@@ -665,10 +740,56 @@ impl Game {
             y,
             time_s: 0.0,
         });
-        self.events.push(GameEvent::SectorCleared {
-            sector: self.sector,
-        });
-        self.set_state(GameState::Shop);
+        self.enemy_bullets.clear();
+        self.drop_chips(x, y, boss_bounty(kind));
+        self.set_state(GameState::Playing(PlayPhase::BossDefeated));
+    }
+
+    /// The explosion chain plus 1 s, and until every pickup is collected
+    /// (§6.2 vacuum), then the sector is cleared.
+    fn tick_boss_defeated(&mut self) {
+        if self.state != GameState::Playing(PlayPhase::BossDefeated) {
+            return;
+        }
+        let Some(boss) = &mut self.boss else { return };
+        let chain = defeat_chain_ticks(boss.kind);
+        boss.defeat_progress = (self.state_ticks as f32 / chain as f32).min(1.0);
+        if self.state_ticks >= chain + DEFEAT_LINGER_TICKS && self.pickups.is_empty() {
+            self.boss = None;
+            self.events.push(GameEvent::SectorCleared {
+                sector: self.sector,
+            });
+            self.set_state(GameState::Shop);
+        }
+    }
+}
+
+/// Inside the playfield grown by `margin` on every side.
+fn inside(x: f32, y: f32, margin: f32) -> bool {
+    (-margin..=PLAYFIELD_WIDTH + margin).contains(&x)
+        && (-margin..=PLAYFIELD_HEIGHT + margin).contains(&y)
+}
+
+/// Credits a boss drops when defeated (§6.1).
+fn boss_bounty(kind: levels::BossKind) -> u32 {
+    use levels::BossKind::*;
+    match kind {
+        Sentinel => 150,
+        SentinelMk2 => 200,
+        Warden => 300,
+        Crucible => 450,
+        Megalith => 600,
+    }
+}
+
+/// Length of a boss's explosion chain in ticks (§10).
+fn defeat_chain_ticks(kind: levels::BossKind) -> u32 {
+    use levels::BossKind::*;
+    match kind {
+        Sentinel | SentinelMk2 => 0,
+        Warden => 300,
+        Crucible => 360,
+        Megalith => 480,
     }
 }
 
@@ -717,6 +838,91 @@ mod tests {
         assert!(a.state.is_playing());
         assert!(a.score > 0);
         assert_eq!(fingerprint(&a), fingerprint(&b));
+    }
+
+    /// Ticks idle in a fresh Playing state of `game`.
+    fn idle(game: &mut Game, ticks: u32) {
+        for _ in 0..ticks {
+            game.tick(&Input::default(), crate::FIXED_DT);
+        }
+    }
+
+    #[test]
+    fn level_2_spawns_nothing_on_its_first_tick() {
+        let mut g = Game::with_seed(1);
+        g.scroll_y = 5000.0;
+        g.enemies.push(enemies::spawn(
+            1,
+            levels::EnemyKind::Mote,
+            300.0,
+            300.0,
+            0.0,
+            0.0,
+        ));
+        g.state = GameState::Shop;
+        g.launch();
+        assert_eq!((g.sector, g.scroll_y), (2, 0.0));
+        assert!(g.enemies.is_empty());
+        idle(&mut g, 1);
+        assert!(g.enemies.is_empty(), "level 2 must not spawn on tick 1");
+    }
+
+    #[test]
+    fn nothing_outlives_the_margins_after_60_s_with_side_shots() {
+        let mut g = Game::with_seed(1);
+        g.state = GameState::Playing(PlayPhase::Waves);
+        g.loadout.wing_lv = 1;
+        g.loadout.tail_lv = 1;
+        g.player.invuln = u16::MAX;
+        let fire = Input {
+            fire: true,
+            ..Input::default()
+        };
+        for _ in 0..60 * 120 {
+            g.tick(&fire, crate::FIXED_DT);
+        }
+        assert!(g
+            .player_shots
+            .iter()
+            .all(|s| inside(s.x, s.y, SHOT_CULL_MARGIN + 16.0)));
+        assert!(g
+            .enemies
+            .iter()
+            .all(|e| inside(e.x, e.y, ENEMY_CULL_MARGIN + 8.0)));
+        assert!(g.player_shots.len() < 256);
+    }
+
+    #[test]
+    fn a_boss_drop_is_collected_before_the_shop() {
+        let mut g = Game::with_seed(1);
+        g.state = GameState::Playing(PlayPhase::Boss);
+        g.boss = Some(Boss::legacy(levels::BossKind::Warden));
+        g.player.invuln = u16::MAX;
+        g.boss.as_mut().unwrap().phase_hp = 0.0;
+        let before = g.credits;
+        let mut ticks = 0;
+        while g.state != GameState::Shop {
+            idle(&mut g, 1);
+            ticks += 1;
+            assert!(ticks < 2000, "BossDefeated never ended");
+        }
+        assert_eq!(g.credits - before, 300, "the Warden bounty is vacuumed");
+        assert!(g.pickups.is_empty());
+        assert!(ticks >= 300 + 120);
+    }
+
+    #[test]
+    fn the_final_death_does_not_respawn() {
+        let mut g = Game::with_seed(1);
+        g.state = GameState::Playing(PlayPhase::Waves);
+        g.lives = 1;
+        g.player.hp = 1.0;
+        g.hit_player(10.0);
+        assert_eq!(g.state, GameState::GameOver);
+        assert!(!g
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::PlayerRespawned { .. })));
     }
 
     #[test]
