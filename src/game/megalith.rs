@@ -9,7 +9,8 @@ use super::Game;
 use crate::events::{CancelCause, GameEvent};
 use crate::levels::{BossKind, PatternId};
 
-pub const PHASE_HP: [f32; 3] = [5600.0, 6800.0, 5600.0];
+/// Balance pass (simbot): §10.4 values ×0.6; the expert fight ran 109 s vs 45–58.
+pub const PHASE_HP: [f32; 3] = [3360.0, 4080.0, 3360.0];
 pub const PART_HP: f32 = 700.0;
 pub const CORE_RADIUS: f32 = 40.0;
 pub const PART_RADIUS: f32 = 22.0;
@@ -380,10 +381,14 @@ mod tests {
     fn overload_at_20_percent_is_invulnerable_for_its_6_s_within_budget() {
         let mut g = fight(3);
         idle(&mut g, 200);
-        g.boss.as_mut().unwrap().phase_hp = 1000.0;
+        g.boss.as_mut().unwrap().phase_hp = PHASE_HP[2] * OVERLOAD_FRACTION - 100.0;
         idle(&mut g, 1);
         let b = g.boss.as_ref().unwrap();
-        assert_eq!(b.phase_hp, 1120.0, "exposed for the final 1,120");
+        assert_eq!(
+            b.phase_hp,
+            PHASE_HP[2] * OVERLOAD_FRACTION,
+            "exposed for the final fifth"
+        );
         assert!(b.overload.is_some() && b.invulnerable);
         assert!(g.enemy_bullets.is_empty(), "auto-cancel");
         assert!(g
@@ -398,7 +403,7 @@ mod tests {
             assert!(g.boss.as_ref().unwrap().invulnerable);
         }
         assert!(peak <= 220, "Overload peak {peak}");
-        g.boss.as_mut().unwrap().phase_hp = 1120.0;
+        g.boss.as_mut().unwrap().phase_hp = PHASE_HP[2] * OVERLOAD_FRACTION;
         idle(&mut g, 2);
         let b = g.boss.as_ref().unwrap();
         assert!(!b.invulnerable && b.overload.is_none());

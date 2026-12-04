@@ -122,6 +122,9 @@ pickups 400, beams 8.
     on any real key; the sim ends it after 45 s or at its game over
     (`AttractEnded`, back to Title). Music follows the sector states.
 16. `Game::state_hash()` digests the world for determinism checks.
+17. Balance pass (simbot, 40 runs per skill): Crucible phase HP is
+    2400 / 2720 / 2240 (§10.3 ×0.8) and Megalith 3360 / 4080 / 3360
+    (§10.4 ×0.6; Overload still exposes the final fifth of phase 3).
 
 ## Persistence (`main.rs`)
 

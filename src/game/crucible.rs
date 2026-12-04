@@ -9,7 +9,8 @@ use super::telegraph::{Telegraph, TelegraphShape};
 use super::Game;
 use crate::levels::{BossKind, PatternId};
 
-pub const PHASE_HP: [f32; 3] = [3000.0, 3400.0, 2800.0];
+/// Balance pass (simbot): §10.3 values ×0.8; the expert fight ran 55 s vs 35–45.
+pub const PHASE_HP: [f32; 3] = [2400.0, 2720.0, 2240.0];
 pub const ARM_HP: f32 = 500.0;
 pub const CORE_RADIUS: f32 = 34.0;
 pub const ARM_RADIUS: f32 = 24.0;
