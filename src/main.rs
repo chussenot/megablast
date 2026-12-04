@@ -248,6 +248,8 @@ impl ApplicationHandler for App {
         let attributes = Window::default_attributes()
             .with_title("megablast")
             .with_inner_size(LogicalSize::new(LOGICAL_WIDTH, LOGICAL_HEIGHT))
+            // ART_DIRECTION §7.7: scale 0.75 keeps LABEL text >= 8.25 px.
+            .with_min_inner_size(LogicalSize::new(450.0, 600.0))
             .with_resizable(true);
         // No display / no usable GPU: report and quit instead of panicking.
         let started = event_loop
