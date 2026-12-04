@@ -26,8 +26,10 @@ Cue ──► Director (src/audio/director.rs, pure) ──► Command<Cue> + Mo
   `Render::to_qoa()`. Effects: `render_score(path, Some(44_100))` →
   `to_s16()` → `fold_effect` (mono 22,050 Hz) → `chip8::mulaw::encode`.
   Entry scores render in place so relative includes resolve; `@library/`
-  is Sonomorph's own library. Each output keeps a `.hash` of its score,
-  includes and the library path: a rerun renders only what changed.
+  is Sonomorph's own library. Each output keeps a `.hash` of the files
+  its score reads (`Score::inputs`: the score, its includes at any depth,
+  its sample maps) and the library path: a rerun renders only what
+  changed, and a shared include touches only the cues that use it.
 - **Embed** (`src/audio/cue.rs`). One `Cue` per score, `Clip::Qoa` for the
   ten music cues, `Clip::MuLaw` for the 51 effects. `warning`, `clear`,
   `gameover` and `victory` hold the music (`Sound::holds_music`).

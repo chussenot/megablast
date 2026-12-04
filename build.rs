@@ -17,15 +17,28 @@ mod audio {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
-    use sonomorph::advanced::{fold_effect, render_score, LIBRARY};
+    use sonomorph::advanced::{fold_effect, render_score, Score, LIBRARY};
     use sonomorph::chip8::mulaw;
 
     struct Job {
         score: PathBuf,
         out: PathBuf,
-        /// Every file the render reads besides the library.
+        /// Every file the render reads besides the library's samples: the
+        /// score, its includes at any depth and its sample maps, as the
+        /// score itself names them (`Score::inputs`).
         inputs: Vec<PathBuf>,
         music: bool,
+    }
+
+    /// What `score` reads, resolved. A score that does not parse fails
+    /// the build here, with the studio's own message.
+    fn inputs(score: &Path) -> Vec<PathBuf> {
+        Score::open(score)
+            .unwrap_or_else(|e| panic!("{}: {e}", score.display()))
+            .inputs()
+            .iter()
+            .map(|i| i.path.clone())
+            .collect()
     }
 
     fn files(dir: &Path, ext: &[&str]) -> Vec<PathBuf> {
@@ -46,31 +59,24 @@ mod audio {
         println!("cargo:rerun-if-changed={}", root.join("sfx").display());
 
         let mut jobs = Vec::new();
-        let shared = files(&root.join("music/shared"), &["inc"]);
         for cue in [
             "title", "sector1", "sector2", "sector3", "boss", "warning", "clear", "shop",
             "gameover", "victory",
         ] {
-            let dir = root.join("music").join(cue);
-            let mut inputs = files(&dir, &["score", "inc"]);
-            inputs.extend(shared.iter().cloned());
+            let score = root.join("music").join(cue).join(format!("{cue}.score"));
             jobs.push(Job {
-                score: dir.join(format!("{cue}.score")),
+                inputs: inputs(&score),
+                score,
                 out: out.join(format!("{cue}.qoa")),
-                inputs,
                 music: true,
             });
         }
-        let sfx = root.join("sfx");
-        let sfx_inc = files(&sfx, &["inc"]);
-        for score in files(&sfx, &["score"]) {
+        for score in files(&root.join("sfx"), &["score"]) {
             let name = score.file_stem().unwrap().to_str().unwrap().to_owned();
-            let mut inputs = vec![score.clone()];
-            inputs.extend(sfx_inc.iter().cloned());
             jobs.push(Job {
+                inputs: inputs(&score),
                 score,
                 out: out.join(format!("{name}.ulaw")),
-                inputs,
                 music: false,
             });
         }
@@ -79,7 +85,9 @@ mod audio {
         }
 
         // Longest first (the music), one score per thread: the studio is
-        // reentrant. A render is skipped when its inputs hash unchanged.
+        // reentrant. A render is skipped when its inputs hash unchanged,
+        // and only the files a score reads count: editing one cue's
+        // include renders that cue, not every cue that shares its folder.
         let next = AtomicUsize::new(0);
         let errors = Mutex::new(Vec::new());
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
