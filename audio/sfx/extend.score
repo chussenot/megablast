@@ -1,0 +1,16 @@
+score 1
+title extend (SFX)
+tempo 0 60
+length 1.2
+tail 0.6
+seed 1
+include sfx.inc
+master gain=1.5
+note 0 0.1 fx_bell D6 104
+note 0.1 0.1 fx_bell E6 100
+note 0.2 0.3 fx_bell A6 110
+note 0.5 0.1 fx_bell G#6 100
+note 0.6 0.1 fx_bell A6 104
+note 0.7 0.5 fx_bell E7 114
+note 0 1.2 synth_pad D4 70
+note 0 1.2 synth_pad A4 66
