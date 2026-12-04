@@ -1,0 +1,131 @@
+score 1
+title Megablast (title)
+# D Lydian, 132 bpm, 172 beats (1:18), a seamless loop.
+# Intro 0 | A 16 | statement 48 | 7/8 bridge 80 | build 108 | climax 124 | outro 156
+tempo 0 132
+length 172
+loop on
+seed 11
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=-0.6
+
+# --- Intro (4 bars): the bed the outro hands back to, the call in the dark.
+note 0  8 synth_pad D3 80
+note 0  8 synth_pad A3 74
+note 0  8 synth_pad C#4 70
+note 0  8 synth_pad E4 68
+note 8  8 synth_pad D3 80
+note 8  8 synth_pad B3 74
+note 8  8 synth_pad E4 70
+note 8  8 synth_pad G#4 68
+note 0 16 electronic_drone D2 96
+include glass_a.inc
+include glass_a.inc at=8 transpose=2
+include call_lead.inc at=4
+include call_lead.inc at=12
+note 8 8 electronic_air 60 90
+ramp electronic_air.cutoff 8 16 -1.5 1
+note 12 4 timpani_roll D2 70
+ramp timpani_roll.gain 12 16 -18 0
+
+# --- A (8 bars): the band enters; call and answer trade.
+include drums_8.inc at=16
+include groove_a.inc at=16
+include call_lead.inc at=16
+include call_lead.inc at=24
+include answer_horns.inc at=34.5 transpose=-3
+include answer_horns.inc at=42.5
+note 16 32 electronic_drone D2 70
+
+# --- Statement (8 bars): the full heroic statement, harmonised.
+include statement.inc at=48
+include drums_8b.inc at=48
+include seq_a.inc at=48
+include seq_a.inc at=52 transpose=2
+include seq_a.inc at=56 transpose=-3
+include seq_a.inc at=60 transpose=2
+include seq_a.inc at=64
+include seq_a.inc at=68 transpose=2
+include seq_a.inc at=72 transpose=4
+include seq_a.inc at=76 transpose=2
+include ../shared/motif_lead.inc at=64
+include ../shared/motif_lead.inc at=72 transpose=0
+
+# --- Bridge (8 bars of 7/8).
+include bridge.inc at=80
+include glass_a.inc at=94 transpose=-3
+
+# --- Build (4 bars): an E pedal, tremolo strings and a snare roll rising.
+include bass_a.inc at=108 transpose=2
+include bass_a.inc at=112 transpose=2
+include bass_a.inc at=116 transpose=2
+include bass_a.inc at=120 transpose=2
+include seq_a.inc at=108 transpose=2
+include seq_a.inc at=112 transpose=2
+include seq_a.inc at=116 transpose=2
+include seq_a.inc at=120 transpose=2
+include roll.inc at=108
+note 108 16 strings_low_trem E3 80
+note 108 16 strings_mid_trem B3 76
+note 108 8 strings_high_trem G#4 74
+note 116 8 strings_high_trem B4 80
+note 108 16 timpani_roll E2 80
+ramp strings_low_trem.gain 108 124 -10 0
+ramp strings_mid_trem.gain 108 124 -10 0
+ramp timpani_roll.gain 108 124 -14 0
+note 116 8 electronic_air 60 96
+ramp electronic_air.cutoff 116 124 -1.5 1.5
+note 108 0.4 kit_kick A1 120
+note 110 0.4 kit_kick A1 110
+note 112 0.4 kit_kick A1 120
+note 114 0.4 kit_kick A1 110
+note 116 0.4 kit_kick A1 120
+note 117 0.4 kit_kick A1 110
+note 118 0.4 kit_kick A1 120
+note 119 0.4 kit_kick A1 110
+note 120 0.4 kit_kick A1 120
+note 120.5 0.4 kit_kick A1 110
+note 121 0.4 kit_kick A1 120
+note 121.5 0.4 kit_kick A1 110
+note 122 0.4 kit_kick A1 120
+note 122.5 0.4 kit_kick A1 110
+note 123 0.4 kit_kick A1 120
+note 123.5 0.4 kit_kick A1 116
+
+# --- Climax (8 bars): the statement with everything, the lead an octave up.
+include statement.inc at=124
+include drums_8b.inc at=124
+include ../shared/motif_lead.inc at=124 transpose=12
+include ../shared/motif_lead.inc at=132 transpose=12
+include ../shared/motif_lead.inc at=140 transpose=12
+include ../shared/motif_lead.inc at=148 transpose=12
+include glass_a.inc at=124
+include glass_a.inc at=132 transpose=2
+include glass_a.inc at=140
+include glass_a.inc at=148 transpose=4
+note 124 8 strings_high E5 80
+note 132 8 strings_high D5 80
+note 140 8 strings_high E5 82
+note 148 8 strings_high F#5 84
+
+# --- Outro (4 bars): the band drops, the bed of the intro returns.
+note 156 0.4 kit_kick A1 120
+note 156 2 timpani D2 110
+note 156 8 synth_pad D3 80
+note 156 8 synth_pad A3 74
+note 156 8 synth_pad C#4 70
+note 156 8 synth_pad E4 68
+note 164 8 synth_pad D3 80
+note 164 8 synth_pad B3 74
+note 164 8 synth_pad E4 70
+note 164 8 synth_pad G#4 68
+note 156 16 electronic_drone D2 96
+include glass_a.inc at=156
+include glass_a.inc at=164 transpose=2
+include answer_horns.inc at=158
+note 156 8 strings_low D3 70
+note 156 8 strings_mid A3 66
+ramp strings_low.gain 156 164 0 -18
+ramp strings_low.gain 168 172 -18 0
