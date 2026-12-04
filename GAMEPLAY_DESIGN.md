@@ -78,11 +78,11 @@ FOCUS and MEGABLAST with their keys.
 
 ### 2.2 Hull, invulnerability, lives
 
-- **Hull:** 5 segments (was 3; raised in the accessibility pass). Every enemy bullet, beam
+- **Hull:** 4 segments (was 3; raised in the accessibility pass). Every enemy bullet, beam
   contact or body contact removes 1. Hull carries over between sectors; Repair (§6), respawn and
   regeneration restore it.
-- **Hull regeneration:** after 2.0 s (240 ticks) without a hit, the hull regains one segment, then
-  one more every 1.5 s (180 ticks) up to the maximum. Any hit restarts the 2.0 s wait. It runs only
+- **Hull regeneration:** after 5.0 s (600 ticks) without a hit, the hull regains one segment, then
+  one more every 1.5 s (180 ticks) up to the maximum. Any hit restarts the 5.0 s wait. It runs only
   while the ship is alive and out of its fly-in, and freezes with hitstop and pause.
 - **Hull hit:**
   - 6-tick hitstop.
@@ -105,7 +105,7 @@ FOCUS and MEGABLAST with their keys.
   7. After 1.0 s, the respawn fly-in starts.
   8. Respawn invulnerability lasts 3.0 s from the start of the fly-in. The ship can fire, but
      cannot graze.
-  9. The hull refills to 5.
+  9. The hull refills to 4.
 - **Fly-in (one rule for SectorIntro and respawn):** the ship moves from (300, 820) to (300, 700)
   over 0.75 s with ease-out. During the fly-in, movement input and Megablast are ignored, Fire
   works, and the y ≤ 776 clamp does not apply.
@@ -1036,7 +1036,7 @@ jitter and decision noise come from its own RNG, seeded by `BotConfig.seed` and 
 | Sector length, intro to end of tally | 3:16 / 4:17 / 5:09 | **3:01 / 3:37 / 4:01** | 2:54 / 3:14 / 3:29 |
 | Final score (cleared runs) | — | 1.0–1.4 M | 2.2–3.0 M |
 
-**Hull budget check (average):** 3 + 5 + 6 = 14 hits per run, against 15 (3 ships × 5) + 5 per
+**Hull budget check (average):** 3 + 5 + 6 = 14 hits per run, against 12 (3 ships × 4) + 4 per
 extend reached + ~2 Repairs, plus regeneration (accessibility pass; it was 9 + 3 + 3 + 2 = 17
 with a 3-segment hull). Hull-hit targets are medians among runs that reach
 the sector.

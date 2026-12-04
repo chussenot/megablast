@@ -93,7 +93,7 @@ fn a_fresh_game_exposes_the_contract_fields() {
     assert_eq!(g.world_ticks, 0);
     assert_eq!(g.seed, 7);
     assert_eq!(g.player.core_radius, 3.0);
-    assert_eq!(g.player.max_hull, 5);
+    assert_eq!(g.player.max_hull, 4);
     assert!(g.menu.is_some());
     assert!(g.boss.is_none() && g.beams.is_empty() && g.edge_warnings.is_empty());
     assert!(g.tally.is_none() && g.shop.is_none() && g.hint.is_none());

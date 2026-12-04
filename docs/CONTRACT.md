@@ -128,10 +128,10 @@ pickups 400, beams 8.
 18. QA balance pass (PLAYTEST_REPORT.md, corrected autopilot): the second
     extend is at 400,000 (`tally::EXTENDS`, was 700,000) so the average
     player's §13 hull budget (3 ships + 2 extends + Repairs) is reachable.
-19. Accessibility pass (the game was too hard): `player::MAX_HULL` is 5
-    (was 3), so `Player.max_hull` is 5 and render draws `max_hull`
+19. Accessibility pass (the game was too hard): `player::MAX_HULL` is 4
+    (was 3), so `Player.max_hull` is 4 and render draws `max_hull`
     segments; the hull regenerates one segment after `player::REGEN_DELAY`
-    (240) ticks without a hit, then one per `player::REGEN_INTERVAL` (180)
+    (600) ticks without a hit, then one per `player::REGEN_INTERVAL` (180)
     ticks, with no event (render reads `Player.hull`). Extends are at
     100k / 250k / 400k / 600k / 800k (`tally::EXTENDS`) and
     `shop::MAX_LIVES` is 7.

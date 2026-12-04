@@ -10,9 +10,9 @@ pub const FOCUS_SPEED: f32 = 140.0;
 pub const CORE_RADIUS: f32 = 3.0;
 /// Chips are collected within this distance of the core (§2.1).
 pub const PICKUP_RADIUS: f32 = 22.0;
-pub const MAX_HULL: u8 = 5;
+pub const MAX_HULL: u8 = 4;
 /// Ticks without a hit before the hull starts to regenerate.
-pub const REGEN_DELAY: u16 = 240;
+pub const REGEN_DELAY: u16 = 600;
 /// Ticks per regenerated hull segment once regeneration has started.
 pub const REGEN_INTERVAL: u16 = 180;
 /// Bounds of the player core (§2.1); the top 96 px is the spawn lane.
