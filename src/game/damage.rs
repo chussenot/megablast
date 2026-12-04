@@ -1,7 +1,7 @@
 //! Hull hits, death, respawn and the Power Core (§2.2, §2.3).
 
 use super::player::{self, InvulnCause};
-use super::{collide, weapons, Game, Hint, Pickup, PickupKind};
+use super::{collide, weapons, BulletKind, Game, Hint, Pickup, PickupKind};
 use crate::events::{CancelCause, ChainBreakCause, DroneLossCause, GameEvent, KillCause};
 use crate::levels::EnemyKind;
 
@@ -170,21 +170,73 @@ impl Game {
         }
     }
 
-    /// Enemy bullets touching the core; they pass through an
-    /// invulnerable ship (§2.2).
+    /// Per bullet (§14 step 12): drone absorb, then player core hit. Both
+    /// are off while the ship is invulnerable: bullets pass through (§2.2).
     pub(crate) fn resolve_bullet_hits(&mut self) {
         if !self.player.vulnerable() {
             return;
         }
         let (px, py) = (self.player.x, self.player.y);
         let r = player::CORE_RADIUS;
-        if let Some(i) = self
-            .enemy_bullets
-            .iter()
-            .position(|b| collide::circle_circle(b.x, b.y, b.radius, px, py, r))
-        {
-            self.enemy_bullets.remove(i);
-            self.hit_player();
+        let mut i = 0;
+        while i < self.enemy_bullets.len() {
+            let b = self.enemy_bullets[i];
+            let shield = self.drones.iter().position(|d| {
+                d.shielding
+                    && collide::circle_circle(
+                        b.x,
+                        b.y,
+                        b.radius,
+                        d.x,
+                        d.y,
+                        weapons::DRONE_SHIELD_RADIUS,
+                    )
+            });
+            if let Some(d) = shield {
+                self.enemy_bullets.remove(i);
+                self.absorb(d, b.kind);
+                continue;
+            }
+            if collide::circle_circle(b.x, b.y, b.radius, px, py, r) {
+                self.enemy_bullets.remove(i);
+                self.hit_player();
+                return;
+            }
+            i += 1;
+        }
+    }
+
+    /// A focus-formation drone eats a bullet (§2.4).
+    fn absorb(&mut self, idx: usize, kind: BulletKind) {
+        let d = &mut self.drones[idx];
+        let cost = if kind == BulletKind::Heavy { 2 } else { 1 };
+        d.integrity = d.integrity.saturating_sub(cost);
+        d.since_absorb = 0;
+        d.hit_flash = 4;
+        let (integrity_left, x, y) = (d.integrity, d.x, d.y);
+        self.events.push(GameEvent::DroneHit {
+            idx: idx as u8,
+            integrity_left,
+        });
+        if integrity_left == 0 {
+            d.wrecked = true;
+            d.shielding = false;
+            self.events.push(GameEvent::DroneLost {
+                idx: idx as u8,
+                x,
+                y,
+                cause: DroneLossCause::Destroyed,
+            });
+        }
+    }
+
+    /// Wrecked drones are rebuilt free at the SectorIntro (§2.4).
+    pub(crate) fn rebuild_drones(&mut self) {
+        for (i, d) in self.drones.iter_mut().enumerate() {
+            if d.wrecked {
+                *d = weapons::Drone::new(d.x, d.y);
+                self.events.push(GameEvent::DroneRebuilt { idx: i as u8 });
+            }
         }
     }
 

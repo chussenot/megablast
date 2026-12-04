@@ -101,6 +101,7 @@ impl Game {
         self.scroll_speed = script.scroll_speed;
         self.scheduler = waves::Scheduler::new(script);
         self.reset_arena();
+        self.rebuild_drones();
         self.controls_card = n == 1;
         self.hitstop = 0;
         self.player

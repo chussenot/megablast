@@ -425,13 +425,15 @@ impl Game {
             }
         }
         let fire = input.fire && self.player.alive;
+        let (px, py, focus) = (self.player.x, self.player.y, self.player.focus);
+        weapons::update_drones(&mut self.drones, px, py, focus, dt);
         weapons::update(
             &mut self.loadout,
+            &self.drones,
             &mut self.player_shots,
-            self.player.x,
-            self.player.y,
+            (px, py),
+            focus,
             fire,
-            dt,
             &mut self.events,
         );
         weapons::advance_shots(&mut self.player_shots, dt);
@@ -559,36 +561,76 @@ impl Game {
     }
 
     fn resolve_collisions(&mut self) {
-        // Player shots vs enemies and the boss.
-        for si in (0..self.player_shots.len()).rev() {
-            let shot = self.player_shots[si];
-            if let Some(i) = self.enemies.iter().position(|e| {
-                collide::circle_circle(shot.x, shot.y, shot.radius, e.x, e.y, e.radius)
-            }) {
-                self.player_shots.remove(si);
-                self.damage_enemy(i, shot.damage);
-                continue;
-            }
-            if let Some(boss) = &mut self.boss {
-                if collide::circle_circle(shot.x, shot.y, shot.radius, boss.x, boss.y, boss.radius)
-                {
-                    self.player_shots.remove(si);
-                    boss.phase_hp -= shot.damage;
-                    boss.hit_flash = 4;
-                    if self.world_ticks.is_multiple_of(6) {
-                        self.events.push(GameEvent::BossDamaged {
-                            boss: boss.kind,
-                            part: None,
-                            x: boss.x,
-                            y: boss.y,
-                        });
-                    }
-                }
-            }
-        }
-
+        self.resolve_shots();
         self.resolve_bullet_hits();
         self.resolve_contact();
+    }
+
+    /// Each shot hits the nearest overlapping enemy body, boss core or part,
+    /// ties broken by the lowest id; shots pass through hull capsules (§3).
+    fn resolve_shots(&mut self) {
+        let mut si = 0;
+        while si < self.player_shots.len() {
+            let s = self.player_shots[si];
+            let mut best: Option<(f32, u32, Target)> = None;
+            let mut consider = |x: f32, y: f32, r: f32, id: u32, t: Target| {
+                let d = (x - s.x).hypot(y - s.y);
+                if d <= r + s.radius && best.is_none_or(|(bd, bid, _)| (d, id) < (bd, bid)) {
+                    best = Some((d, id, t));
+                }
+            };
+            for (i, e) in self.enemies.iter().enumerate() {
+                consider(e.x, e.y, e.radius, e.id, Target::Enemy(i));
+            }
+            if let Some(b) = &self.boss {
+                consider(b.x, b.y, b.radius, BOSS_CORE_ID, Target::BossCore);
+                for p in b.parts.iter().filter(|p| p.alive) {
+                    let id = BOSS_CORE_ID + 1 + p.id as u32;
+                    consider(p.x, p.y, p.radius, id, Target::Part(p.id));
+                }
+            }
+            let Some((_, _, target)) = best else {
+                si += 1;
+                continue;
+            };
+            self.player_shots.remove(si);
+            match target {
+                Target::Enemy(i) => self.damage_enemy(i, s.damage),
+                Target::BossCore | Target::Part(_) => self.damage_boss(target, s.damage),
+            }
+        }
+    }
+
+    /// Shot damage to a boss collider.
+    fn damage_boss(&mut self, target: Target, dmg: f32) {
+        let tick = self.world_ticks;
+        let Some(boss) = &mut self.boss else { return };
+        let (part, x, y) = match target {
+            Target::Part(id) => {
+                let Some(p) = boss.parts.iter_mut().find(|p| p.id == id) else {
+                    return;
+                };
+                p.hp -= dmg;
+                p.hit_flash = 4;
+                (Some(id), p.x, p.y)
+            }
+            _ => {
+                if boss.invulnerable {
+                    return;
+                }
+                boss.phase_hp -= dmg;
+                boss.hit_flash = 4;
+                (None, boss.x, boss.y)
+            }
+        };
+        if tick.is_multiple_of(6) {
+            self.events.push(GameEvent::BossDamaged {
+                boss: boss.kind,
+                part,
+                x,
+                y,
+            });
+        }
     }
 
     fn damage_enemy(&mut self, i: usize, dmg: f32) {
@@ -701,6 +743,17 @@ impl Game {
         }
     }
 }
+
+/// What a player shot hit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Target {
+    Enemy(usize),
+    BossCore,
+    Part(PartId),
+}
+
+/// Tie-break ids of boss colliders: after every enemy id.
+const BOSS_CORE_ID: u32 = u32::MAX - 16;
 
 /// Inside the playfield grown by `margin` on every side.
 fn inside(x: f32, y: f32, margin: f32) -> bool {
