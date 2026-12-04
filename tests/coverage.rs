@@ -147,8 +147,15 @@ fn session(seed: u64, bot_seed: u64) -> (Session, u64) {
     (s, hash)
 }
 
+/// Three full sessions take ~2 minutes unoptimised, so the default
+/// `cargo test` skips this; CI runs it in release with
+/// `MEGABLAST_FULL_TESTS=1 cargo test --release --test coverage`.
 #[test]
 fn a_full_seeded_run_emits_every_event_and_replays_identically() {
+    if !std::env::var("MEGABLAST_FULL_TESTS").is_ok_and(|v| !v.is_empty() && v != "0") {
+        eprintln!("skipped: set MEGABLAST_FULL_TESTS=1 to play the full session");
+        return;
+    }
     let (a, hash_a) = session(7, 7);
     let missing: Vec<&str> = EVENT_NAMES
         .iter()

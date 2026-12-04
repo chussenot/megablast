@@ -31,7 +31,26 @@ without a GPU, Mesa's software Vulkan (lavapipe) works:
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
 ```
 
-`simbot` needs no GPU at all. CI (`cargo test`) never touches the GPU.
+`simbot` needs no GPU at all. CI (`cargo test`) never touches the GPU:
+the GPU tests in `tests/render_gpu.rs` skip themselves without an adapter.
+
+### Fast and full test runs
+
+The default `cargo test` (`mise run test`) takes about 15 s warm. The long
+checks have shorter defaults and an environment variable for the full
+version:
+
+| variable | default | full version | what it runs |
+| --- | --- | --- | --- |
+| `MEGABLAST_FULL_TESTS=1` | skipped | 3 full Expert sessions to Victory (~2 min unoptimised, ~10 s in release) | `tests/coverage.rs`: every `GameEvent` fires in one seeded session, which replays to the same state hash and diverges with another bot seed |
+| `MEGABLAST_SOAK_FRAMES=N` | 1,500 frames | 36,000 (10 minutes of play) | `tests/render_gpu.rs` soak: the real sim rendered frame by frame with no wgpu errors (needs a GPU adapter) |
+
+```bash
+mise run test-full    # MEGABLAST_FULL_TESTS=1 cargo test --release
+MEGABLAST_SOAK_FRAMES=36000 cargo test --release --test render_gpu step10_soak -- --nocapture
+```
+
+CI runs the full coverage session in release on every push.
 
 ## The autopilot (`src/playtest/autopilot.rs`)
 
@@ -48,7 +67,11 @@ loop {
 * **Deterministic.** Its only randomness is its own SplitMix64 seeded from
   `seed` (independent of the `rand` crate); no wall clock. Same seed + same
   skill => identical input sequence (tested).
-* **Menu**: pulses Fire. **Paused / GameOver / Victory**: presses nothing.
+* **Title / SectorClear / GameOver / Victory**: pulses Confirm, so a live
+  `--autoplay` session or an `audiocap` capture rolls on into the next run.
+  **SectorIntro / Paused**: presses nothing. The `snapshot` director stops
+  feeding the bot once a `gameover` / `victory` scenario is anchored, so
+  those scenarios hold their end screen at every offset.
 * **Shop** (respects the shop's edge detection: press on one tick, release
   on the next; never presses Back, which *sells*). Policy per skill
   (`shop_list`, §13 / §6.5), re-evaluated every press from live state:
@@ -333,45 +356,21 @@ frames you simulate but do not draw through `advance`. Text is laid out in
 logical 600x800 px and scales with the letterbox, so 2x snapshots and HiDPI
 windows keep the layout.
 
-## Baseline: the pre-redesign game (seeds 1..20)
+## Baseline: the current game (seeds 1..40)
 
-`simbot --seed 1 --runs 20 --skill <s>`, before any redesign work:
+`simbot --seed 1 --runs 40 --skill <s>` on the release candidate (full game:
+3 sectors, 2 shops). Measured in `PLAYTEST_REPORT.md`, which also has the
+§13 targets, per-sector hits, economy and the pre-QA numbers.
 
-| skill | victory | game over | lives lost (mean) | hits (mean) | L1 time | L1 boss TTK | L2 time | score (mean) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| novice | 0% | 100% (all in L2) | 3.00 | 29.60 | 164.9 s | 84.9 s | 19.3 s | 8533 |
-| average | 100% | 0% | 1.10 | 15.15 | 136.2 s | 56.2 s | 77.4 s | 14562 |
-| expert | 100% | 0% | 0.00 | 3.15 | 113.9 s | 33.9 s | 67.5 s | 13864 |
+| skill | S1 clear | S2 clear | victory | hull hits S1 / S2 / S3 (median) | score (mean) |
+| --- | --- | --- | --- | --- | --- |
+| novice | 62.5% | 0% | 0% | 7 / 3 / - | 0.10 M |
+| average | 100% | 62.5% | 25% | 2 / 5 / 8 | 0.47 M |
+| expert | 100% | 100% | 100% | 0 / 1 / 4 | 1.33 M |
 
-No skill ever buys anything (credits spent: 0). The instruments surfaced
-these issues in the old game, which the numbers above include:
-
-1. **Level 2 spawns all at once.** `Game::scroll_y` is not reset between
-   levels, so every level-2 wave trigger (200..2200 px) is already passed on
-   level 2's first tick: all 43 of its enemies (22 turrets, 20 weavers,
-   the boss) are created together.
-   Hence L2 `boss_ttk_seconds` == L2 `playing_seconds`, and the pressure
-   timeline jumps to ~130 bullets in the first 10 s.
-2. **Weavers never enter the playfield.** They orbit their spawn point
-   (y = -60 +- 40), firing in from above the screen; they can only be hit
-   at the bottom of their loop (kill rate 15-49%).
-3. **Enemies are never despawned.** Divers fly off the bottom, turrets
-   scroll off it (L2: 16-19 of 22 turrets escape for average/expert); all
-   of them stay in `Game::enemies` forever, including into level 2.
-4. **The first shop is unaffordable.** The level-1 boss's 500-credit pickup
-   spawns on the tick the level clears, so the shop opens before it can be
-   collected (it's picked up at the start of level 2 instead). Players
-   reach the first shop with ~85-105 credits; the cheapest useful item
-   costs 150-300.
-5. **Enemy bullets and pickups are not drawn** (`render/sprites.rs` has no
-   pass for them; e.g. `boss_480.png` has 25 bullets in flight, none
-   visible), and the boss is the same 28 px square (radius 14) as every
-   enemy. The bot
-   "sees" the simulation, so a human would do far worse than these numbers.
-6. Menu, pause, game over and victory have no overlay (their snapshots
-   look like gameplay frames); the shop has no backdrop behind its text.
-7. Juice timers (`APPROX_FRAME_DT`) advance per rendered frame, so effects
-   shorten at high frame rates (hence `--max-fps`).
+Diff a balance change against this with the same seeds (see "Balance
+diff" above). The pre-redesign v1 baseline, and the bugs these
+instruments found in it, are summarised in `REDESIGN.md` §0.
 
 ## Caveats
 

@@ -413,10 +413,12 @@ pub fn build(ctx: &Ctx, sink: &mut InstanceSink) {
                     megablast(ctx, [x, y], age, rng, flash_of(i)),
                 );
             }
+            // World time stops at GameOver / Victory, so a cancel would
+            // freeze mid-ring behind the end screen.
             SceneEvent::BulletsCancelled {
                 ref positions,
                 pays,
-            } if age < 0.1 => {
+            } if age < 0.1 && !matches!(s.state, ViewState::GameOver | ViewState::Victory) => {
                 let colour = if pays { GOLD } else { POWER };
                 let k = age / 0.1;
                 let v = positions
@@ -1023,6 +1025,50 @@ mod tests {
             &a.instances[r.start as usize..r.end as usize],
             &b.instances[r.start as usize..r.end as usize]
         );
+    }
+
+    #[test]
+    fn end_screens_hide_the_ship_its_shots_and_cancel_rings() {
+        let shot = ShotView {
+            weapon: Weapon::Cannon,
+            x: 300.0,
+            y: 500.0,
+            vx: 0.0,
+            vy: -900.0,
+            radius: 3.0,
+            focus: false,
+            tier: 1,
+        };
+        let cancel = vec![(
+            110,
+            SceneEvent::BulletsCancelled {
+                positions: vec![(200.0, 300.0, BulletKind::Orb); 20],
+                pays: false,
+            },
+        )];
+        for state in [ViewState::GameOver, ViewState::Victory] {
+            let busy = SceneView {
+                state,
+                world_ticks: 110,
+                player_shots: vec![shot; 8],
+                ..Default::default()
+            };
+            let mut bare = busy.clone();
+            bare.player_shots.clear();
+            bare.player.alive = false;
+            bare.player.x = 50.0;
+            bare.player.prev_x = 50.0;
+            let a = frame_at(&busy, &cancel, EffectsLevel::Reduced);
+            let b = frame_at(&bare, &[], EffectsLevel::Reduced);
+            assert_eq!(a.bytes(), b.bytes(), "{state:?}");
+            // The same scene while playing does draw them.
+            let playing = SceneView {
+                state: ViewState::Playing,
+                ..busy.clone()
+            };
+            let c = frame_at(&playing, &cancel, EffectsLevel::Reduced);
+            assert!(c.instances.len() > a.instances.len(), "{state:?}");
+        }
     }
 
     #[test]

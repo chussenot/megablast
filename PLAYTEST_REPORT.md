@@ -173,6 +173,28 @@ survival further means easing S2 or S3 patterns. The average's per-sector
 hull hits are already on target (2 / 5 / 8 against 3 / 5 / 6), so that
 would trade the hit targets for the Victory target.
 
+### Release-candidate experiment: Meridian pillars 300 → 260 px (rejected)
+
+Recommendation 2 below, measured on the release candidate with the same
+seeds (1..40, full game, 40 runs per skill). Only
+`defs::MEGALITH_MERIDIAN.width` changed.
+
+| Metric | Average 300 px | Average 260 px | Expert 300 px | Expert 260 px |
+|---|---|---|---|---|
+| Victory | 25% (10) | **22.5% (9)** | 100% | 100% |
+| S3 clear (of runs reaching S3) | 40% | 36% | 100% | 100% |
+| S3 hull hits (mean / median) | 8.12 / 8 | 7.68 / 8 | 4.12 / 4 | 3.75 / 4 |
+| S3 beam hits per run | 0.76 | 0.32 | 0.88 | 0.23 |
+| Megalith fight (mean, s) | 83.8 | 82.9 | 75.8 | 75.2 |
+
+Novice runs never reach S3 and are byte-identical. The narrower pillar does
+what it says (beam hits drop by 60–75%), but the hits move to the Core Fan
+and pellets of the same phase, and one average run fewer reaches Victory.
+Average Victory moves away from 35–45%, so the change was **not kept**
+(GAMEPLAY_DESIGN.md §10.4 and docs/CONTRACT.md are unchanged). The average's
+S3 losses are spread over P1 Lance, P2 pellets and the Core Fan, not
+concentrated in one pattern a single number could fix.
+
 ## Bugs found and fixed
 
 1. **The Victory screen could be skipped by mashing Fire** (a8e342a).
@@ -202,12 +224,13 @@ would trade the hit targets for the Victory target.
   HI/sector line at the top), Crucible defeat, Megalith Megablast shockwave
   with homing shards, shop (cursor, prices, MAX, NEED 4), and game over.
 
-Visual issues logged, not fixed (render lane):
+Visual issues logged here, fixed in the release candidate
+(`fix(render)`, with a frame test):
 
 - On the Victory and Game Over screens, the player ship and in-flight
-  player shots are still drawn. On Victory the ship sits on top of the rank
+  player shots were still drawn. On Victory the ship sat on top of the rank
   badge.
-- On Game Over, the bullets cancelled at death stay frozen on screen as
+- On Game Over, the bullets cancelled at death stayed frozen on screen as
   hollow rings behind the text.
 
 ## Audio (audiocap)
@@ -248,9 +271,10 @@ The live Xvfb playtest was not run: this box has no Xvfb.
      QA's.
 2. **Average Victory is 25% against 35–45%.** Per-sector hits are on target.
    The rest is variance and deaths in S3 (Megalith P1 Lance and P2 Meridian
-   Pillars). If design wants more, the cleanest lever is the Megalith P2
-   Meridian pillar width (300 → 260). Re-measure the expert's S3 hits
-   after any change.
+   Pillars). The suggested lever, Megalith P2 Meridian pillar width
+   300 → 260, was measured for the release candidate and rejected: average
+   Victory went to 22.5% (see the experiment above). This stays a design
+   call.
 3. **Grazes, Megablasts, credits and score are about half of §6.3 and §13.**
    The graze sweep shows the bot cannot buy those grazes without paying in
    hull. Two possibilities, which need a human playtest to decide between:
@@ -263,8 +287,10 @@ The live Xvfb playtest was not run: this box has no Xvfb.
 4. **Expert S3 hits are 4 against ≤3, and 1.6 S3 hits per run are
    `unknown`.** simbot cannot attribute them, most likely Overload, or beams
    ending on the same tick. Worth a metrics pass.
-5. **Tooling notes.**
-   - The autopilot pulses Confirm on GameOver and Victory (TOOLING.md says
-     it presses nothing), so `snapshot --scenario victory/gameover` offsets
-     beyond ~1 s show a new run.
-   - TOOLING.md's "Baseline" section still describes the pre-redesign game.
+5. **Tooling notes** (both fixed in the release candidate).
+   - The autopilot pulses Confirm on GameOver and Victory, so
+     `snapshot --scenario victory/gameover` offsets beyond ~1 s showed a
+     new run. The snapshot director now holds those screens; the bot keeps
+     confirming so live autoplay loops, and TOOLING.md says so.
+   - TOOLING.md's "Baseline" section described the pre-redesign game; it
+     now holds the numbers above.

@@ -12,19 +12,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # cpal (the audio device) links ALSA; build.rs needs a C compiler
-      # (present on ubuntu-latest) to render the soundtrack.
-      - name: Install ALSA headers
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - uses: dtolnay/rust-toolchain@stable
+      # cpal (the audio device) links ALSA; build.rs compiles Sonomorph's
+      # studio with a C compiler to render the soundtrack.
+      - name: Install ALSA headers and a C compiler
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev build-essential pkg-config
+      # The rustc the repo is built and linted with (mise.toml resolves
+      # `rust = "latest"`; move this with it).
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100.1"
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: cargo fmt --check
         run: cargo fmt --check
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
+      # Fast suite; the GPU tests skip themselves without an adapter.
       - name: cargo test
         run: cargo test
+      - name: cargo build --release --bins
+        run: cargo build --release --bins
+      # The full seeded coverage session (docs/TOOLING.md), in release.
+      - name: full coverage session (release)
+        run: cargo test --release --test coverage
+        env:
+          MEGABLAST_FULL_TESTS: "1"
       - name: cargo build --no-default-features
         run: cargo build --no-default-features
