@@ -7,15 +7,18 @@
 
 pub mod boss;
 pub mod bullets;
+pub mod crucible;
 pub mod damage;
 pub mod enemies;
 pub mod flow;
 pub mod megablast;
+pub mod megalith;
 pub mod menu;
 pub mod patterns;
 pub mod pickups;
 pub mod player;
 pub mod scoring;
+pub mod sentinel;
 pub mod shop;
 pub mod tally;
 pub mod telegraph;
@@ -262,6 +265,9 @@ pub struct Game {
     pub(crate) megablast_hit: Vec<u32>,
     /// Active-phase length of each live beam, by id.
     pub(crate) beam_active: Vec<(u32, u16)>,
+    /// The sim's own PRNG state (SplitMix64, seeded by the run seed):
+    /// pours' stratified jitter (§10.3).
+    rng: u64,
 }
 
 impl Default for Game {
@@ -341,7 +347,18 @@ impl Game {
             megablast_latch: false,
             megablast_hit: Vec::new(),
             beam_active: Vec::new(),
+            rng: seed,
         }
+    }
+
+    /// Uniform in [0.2, 0.8] from the sim's PRNG (a pour's `u`, §10.3).
+    pub(crate) fn rand_u(&mut self) -> f32 {
+        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        0.2 + 0.6 * ((z >> 40) as f32 / (1u64 << 24) as f32)
     }
 
     /// True on the tick a button goes down.
@@ -471,19 +488,7 @@ impl Game {
         enemies::update(&mut self.enemies, &mut world, dt);
         self.cull_enemies();
         let defeated = self.state == GameState::Playing(PlayPhase::BossDefeated);
-        let fighting = matches!(
-            self.state,
-            GameState::Playing(PlayPhase::MidBoss | PlayPhase::Boss)
-        );
-        if self
-            .boss
-            .as_ref()
-            .is_some_and(|b| b.kind == levels::BossKind::Warden)
-        {
-            self.tick_warden(frozen);
-        } else if let Some(boss) = self.boss.as_mut().filter(|_| fighting && !frozen) {
-            boss.legacy_update(&mut self.enemy_bullets, target, &mut self.events);
-        }
+        self.tick_boss(frozen);
         enemies::advance_bullets(&mut self.enemy_bullets, dt);
         if !frozen {
             self.tick_beams();
@@ -539,6 +544,7 @@ impl Game {
         self.player_shots.clear();
         self.pickups.clear();
         self.edge_warnings.clear();
+        self.collect_line_y = None;
         self.boss = None;
         self.chain = Chain {
             best: 0,
@@ -682,7 +688,12 @@ impl Game {
             return;
         }
         let Some(boss) = &mut self.boss else { return };
-        if boss.phase_hp > 0.0 || boss.phase < boss.phase_count || boss.retreating {
+        let overload_pending = boss.kind == levels::BossKind::Megalith && !boss.overload_done;
+        if boss.phase_hp > 0.0
+            || boss.phase < boss.phase_count
+            || boss.retreating
+            || overload_pending
+        {
             return;
         }
         boss.phase_hp = 0.0;
@@ -736,8 +747,11 @@ impl Game {
             };
             self.events.push(GameEvent::BossExplosion { x, y, size });
         }
+        // A mid-boss ends once its bounty is vacuumed or it has escaped
+        // off the top (§6.2, §10.1).
         if boss.kind.is_midboss() {
-            if self.state_ticks >= chain {
+            let gone = !boss.retreating || boss.y < -boss.radius * 3.0;
+            if self.state_ticks >= chain && gone && self.pickups.is_empty() {
                 self.end_midboss();
             }
             return;
@@ -894,9 +908,10 @@ mod tests {
     fn a_boss_drop_is_collected_before_the_shop() {
         let mut g = Game::with_seed(1);
         g.state = GameState::Playing(PlayPhase::Boss);
-        g.boss = Some(Boss::legacy(levels::BossKind::Warden));
+        let mut b = warden::new_warden();
+        (b.y, b.phase, b.phase_hp) = (150.0, 2, 0.0);
+        g.boss = Some(b);
         g.player.invuln = u16::MAX;
-        g.boss.as_mut().unwrap().phase_hp = 0.0;
         let before = g.credits;
         let mut ticks = 0;
         while g.state != GameState::Shop {

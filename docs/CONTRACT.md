@@ -96,6 +96,17 @@ pickups 400, beams 8.
     burst is `bullets::HEAVY_BURST_COUNT/SPEED`, the beam fade
     `bullets::BEAM_FADE_TICKS`.
 
+12. Every boss and mid-boss is built by `Boss::spawn(kind)` (the v1
+    1,200 HP pattern boss is gone). Boss modules: `game::sentinel`,
+    `game::warden`, `game::crucible`, `game::megalith`, each exposing its
+    `PHASE_HP` / part HP and loop constants. `Boss.overload` counts the
+    Overload's 840 ticks (1.0 s telegraph + 6.0 s survival) down to `None`.
+    Crucible arms leave `parts` alive = false at P3 without
+    `BossPartDestroyed` (they break off and pay nothing).
+13. The collection line (§6.2) is `pickups::COLLECT_LINE_Y` (260); render
+    shows it while `Game.collect_line_y` is `Some`. Sentinel wings pay 20
+    credits (§6.1), Warden pods 40, Crucible arms 60, Megalith parts 80.
+
 ## Persistence (`main.rs`)
 
 `<data dir>/megablast/save.txt`: high score, volume, effects (0/1), one

@@ -289,7 +289,7 @@ impl Director {
             }
             Scenario::Boss => {
                 game.state = GameState::Playing(PlayPhase::Boss);
-                game.boss = Some(crate::game::Boss::legacy(crate::levels::BossKind::Warden));
+                game.boss = Some(crate::game::warden::new_warden());
                 "fresh game with a boss spawned directly"
             }
             Scenario::GameOver => {

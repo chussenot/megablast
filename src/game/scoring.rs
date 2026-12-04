@@ -269,8 +269,9 @@ mod tests {
             assert!(g.chain.frozen);
         }
         g.state = GameState::Playing(PlayPhase::Boss);
-        let mut boss = crate::game::Boss::legacy(crate::levels::BossKind::Warden);
+        let mut boss = crate::game::warden::new_warden();
         boss.invulnerable = true;
+        g.player.invuln = u16::MAX;
         g.boss = Some(boss);
         idle(&mut g, 600);
         assert_eq!(g.chain.count, 3, "phase transition");

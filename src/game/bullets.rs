@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn boss_hull_capsules_are_contact_lethal() {
         let mut g = in_play();
-        let mut boss = crate::game::Boss::legacy(crate::levels::BossKind::Warden);
+        let mut boss = crate::game::warden::new_warden();
         boss.x = 100.0;
         let (px, py) = (g.player.x, g.player.y);
         boss.hull.push(Capsule {

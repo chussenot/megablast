@@ -88,6 +88,16 @@ pub const SHARD_DRIFT_TICKS: u16 = 36;
 pub const SHARD_SPEED: f32 = 700.0;
 /// Vacuum homing speed (§6.2).
 pub const VACUUM_SPEED: f32 = 900.0;
+/// The collection line (§6.2): with the player core above it, every chip
+/// on screen homes at `COLLECT_LINE_SPEED`; render draws it while chips
+/// exist and the core is at y ≤ `COLLECT_LINE_SHOW_Y`.
+pub const COLLECT_LINE_Y: f32 = 260.0;
+pub const COLLECT_LINE_SHOW_Y: f32 = 380.0;
+pub const COLLECT_LINE_SPEED: f32 = 600.0;
+
+fn is_chip(kind: PickupKind) -> bool {
+    matches!(kind, PickupKind::Chip1 | PickupKind::Chip5)
+}
 
 /// Moves `p` toward (tx, ty) at `speed`, never overshooting.
 fn home(p: &mut Pickup, tx: f32, ty: f32, speed: f32, dt: f32) {
@@ -102,6 +112,11 @@ fn home(p: &mut Pickup, tx: f32, ty: f32, speed: f32, dt: f32) {
 }
 
 impl Game {
+    /// Credit chips on screen.
+    pub(crate) fn has_chips(&self) -> bool {
+        self.pickups.iter().any(|p| is_chip(p.kind))
+    }
+
     /// Adds a pickup unless the engine cap is reached.
     pub(crate) fn push_pickup(&mut self, p: Pickup) {
         if self.pickups.len() < MAX_PICKUPS {
@@ -145,6 +160,12 @@ impl Game {
         let vacuum = self.state == GameState::Playing(PlayPhase::BossDefeated);
         let (px, py) = (self.player.x, self.player.y);
         let magnet = MAGNET_RADIUS[(self.loadout.magnet_lv as usize).min(2)];
+        let chips = self.pickups.iter().filter(|p| is_chip(p.kind)).count() as u16;
+        let line = self.player.alive && py <= COLLECT_LINE_Y;
+        if line && self.player.prev_y > COLLECT_LINE_Y && chips > 0 {
+            self.events.push(GameEvent::CollectLineTriggered { chips });
+        }
+        self.collect_line_y = (chips > 0 && py <= COLLECT_LINE_SHOW_Y).then_some(COLLECT_LINE_Y);
         let mut expired = Vec::new();
         for p in &mut self.pickups {
             p.prev_x = p.x;
@@ -161,6 +182,9 @@ impl Game {
                     }
                 }
                 PickupKind::Shard if p.age > SHARD_DRIFT_TICKS => home(p, px, py, SHARD_SPEED, dt),
+                PickupKind::Chip1 | PickupKind::Chip5 if line => {
+                    home(p, px, py, COLLECT_LINE_SPEED, dt)
+                }
                 PickupKind::Chip1 | PickupKind::Chip5
                     if p.homing || (p.x - px).hypot(p.y - py) <= magnet =>
                 {
@@ -221,5 +245,89 @@ impl Game {
                 y: py,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Input;
+
+    fn in_play() -> Game {
+        let mut g = Game::with_seed(1);
+        g.state = GameState::Playing(PlayPhase::Waves);
+        g.scroll_speed = 0.0;
+        g.player.invuln = u16::MAX;
+        g
+    }
+
+    fn idle(g: &mut Game, n: u32) {
+        for _ in 0..n {
+            g.tick(&Input::default(), crate::FIXED_DT);
+        }
+    }
+
+    #[test]
+    fn chips_burst_deterministically_and_fall_out_of_reach() {
+        let mut g = in_play();
+        g.player.x = 40.0;
+        g.drop_chips(400.0, 300.0, 13);
+        let kinds: Vec<PickupKind> = g.pickups.iter().map(|p| p.kind).collect();
+        assert_eq!(kinds.iter().filter(|&&k| k == PickupKind::Chip5).count(), 2);
+        assert_eq!(kinds.len(), 5);
+        assert!(
+            (g.pickups[2].vx).abs() < 1e-3,
+            "the middle chip goes straight up"
+        );
+        idle(&mut g, 12 * 120);
+        assert!(g.pickups.is_empty(), "lost below y 820");
+        assert_eq!(g.credits, 0);
+    }
+
+    #[test]
+    fn the_magnet_radius_grows_with_its_level() {
+        for (lv, reach) in [(0, false), (2, true)] {
+            let mut g = in_play();
+            g.loadout.magnet_lv = lv;
+            let (x, y) = (g.player.x + 120.0, g.player.y);
+            g.drop_chips(x, y, 1);
+            idle(&mut g, 1);
+            assert_eq!(g.pickups[0].homing, reach, "magnet Lv{lv}");
+        }
+    }
+
+    #[test]
+    fn crossing_the_collection_line_homes_every_chip() {
+        let mut g = in_play();
+        g.drop_chips(500.0, 700.0, 7);
+        g.player.y = 300.0;
+        idle(&mut g, 1);
+        assert_eq!(g.collect_line_y, Some(COLLECT_LINE_Y), "shown at y ≤ 380");
+        let up = Input {
+            up: true,
+            ..Input::default()
+        };
+        for _ in 0..30 {
+            g.tick(&up, crate::FIXED_DT);
+        }
+        assert!(g
+            .events
+            .iter()
+            .any(|e| matches!(e, GameEvent::CollectLineTriggered { chips: 3 })));
+        assert!(g.pickups.iter().all(|p| p.homing));
+        idle(&mut g, 120);
+        assert_eq!((g.credits, g.collect_line_y), (7, None));
+    }
+
+    #[test]
+    fn a_vacuum_leaves_no_pickups() {
+        let mut g = in_play();
+        for x in [20.0, 300.0, 580.0] {
+            g.drop_chips(x, 100.0, 23);
+        }
+        g.state = GameState::Playing(PlayPhase::BossDefeated);
+        idle(&mut g, 120);
+        assert!(g.pickups.is_empty());
+        assert_eq!(g.credits, 69);
     }
 }

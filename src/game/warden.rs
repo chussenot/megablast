@@ -1,12 +1,11 @@
 //! The Warden (§10.2), S1's boss: two phase timelines, two pods, the
 //! Shutter Wall. Times are loop ticks (120 per second).
 
-use super::boss::{Boss, Capsule, Part, PartKind, PHASE_BREAK_TICKS};
+use super::boss::{Boss, PartKind, ENTRANCE_Y, PHASE_BREAK_TICKS};
 use super::bullets::BulletKind;
 use super::patterns::{aim, defs, Emitter, RowsDef, DOWN};
 use super::telegraph::{Telegraph, TelegraphShape};
-use super::{Game, GameState, PlayPhase};
-use crate::events::GameEvent;
+use super::Game;
 use crate::levels::{BossKind, PatternId};
 
 pub const PHASE_HP: [f32; 2] = [1500.0, 1700.0];
@@ -15,8 +14,6 @@ pub const CORE_RADIUS: f32 = 30.0;
 pub const POD_RADIUS: f32 = 20.0;
 pub const POD_OFFSETS: [(f32, f32); 2] = [(-80.0, 12.0), (80.0, 12.0)];
 pub const STATION_Y: f32 = 150.0;
-/// Where the entrance starts, above the field.
-pub const ENTRANCE_Y: f32 = -90.0;
 pub const P1_LOOP: u32 = 960;
 pub const P2_LOOP: u32 = 1320;
 /// 120 s (§10 table).
@@ -37,57 +34,27 @@ pub fn new_warden() -> Boss {
         ENTRANCE_Y,
         PHASE_HP[0],
         CORE_RADIUS,
-    );
+    )
+    .with_parts(PartKind::WardenPod, &POD_OFFSETS, POD_RADIUS, POD_HP);
     b.phase_count = 2;
     b.timeout_ticks_left = TIMEOUT_TICKS;
-    b.parts = POD_OFFSETS
-        .iter()
-        .enumerate()
-        .map(|(i, &(dx, dy))| Part {
-            id: i as u8,
-            kind: PartKind::WardenPod,
-            x: 300.0 + dx,
-            y: ENTRANCE_Y + dy,
-            prev_x: 300.0 + dx,
-            prev_y: ENTRANCE_Y + dy,
-            radius: POD_RADIUS,
-            hp: POD_HP,
-            max_hp: POD_HP,
-            alive: true,
-            hit_flash: 0,
-            telegraph: None,
-        })
-        .collect();
     attach(&mut b);
     b
 }
 
 /// Pods and hull capsules follow the core.
-fn attach(b: &mut Boss) {
-    for (p, &(dx, dy)) in b.parts.iter_mut().zip(&POD_OFFSETS) {
-        p.prev_x = p.x;
-        p.prev_y = p.y;
-        p.x = b.x + dx;
-        p.y = b.y + dy;
-        p.hit_flash = p.hit_flash.saturating_sub(1);
-    }
-    let cap = |ax: f32, bx: f32, dy: f32, r: f32| Capsule {
-        ax: b.x + ax,
-        ay: b.y + dy,
-        bx: b.x + bx,
-        by: b.y + dy,
-        r,
-    };
-    let mut hull = vec![cap(-66.0, 66.0, -4.0, 38.0)];
+pub(crate) fn attach(b: &mut Boss) {
+    b.place_parts(&POD_OFFSETS);
+    let mut hull = vec![b.capsule(-66.0, -4.0, 66.0, -4.0, 38.0)];
     if b.phase >= 2 {
-        hull.push(cap(-280.0, -60.0, 0.0, 8.0));
-        hull.push(cap(60.0, 280.0, 0.0, 8.0));
+        hull.push(b.capsule(-280.0, 0.0, -60.0, 0.0, 8.0));
+        hull.push(b.capsule(60.0, 0.0, 280.0, 0.0, 8.0));
     }
     b.hull = hull;
 }
 
 /// The movement formula at `t` ticks into the phase (§10.2).
-fn formula(phase: u8, t: u32) -> (f32, f32) {
+pub(crate) fn formula(phase: u8, t: u32) -> (f32, f32) {
     let s = t as f32 / 120.0;
     if phase == 1 {
         return (300.0 + 90.0 * (0.35 * s).sin(), STATION_Y);
@@ -103,51 +70,9 @@ fn formula(phase: u8, t: u32) -> (f32, f32) {
 }
 
 impl Game {
-    /// One Warden tick: entrance, movement, and the phase timeline.
-    pub(crate) fn tick_warden(&mut self, frozen: bool) {
-        let Some(mut b) = self.boss.take() else {
-            return;
-        };
-        b.prev_x = b.x;
-        b.prev_y = b.y;
-        b.hit_flash = b.hit_flash.saturating_sub(1);
-        match self.state {
-            GameState::Playing(PlayPhase::BossWarning) => {
-                let k = b.entrance_progress;
-                b.y = ENTRANCE_Y + (STATION_Y - ENTRANCE_Y) * k * k * (3.0 - 2.0 * k);
-                b.from = (b.x, b.y);
-            }
-            GameState::Playing(PlayPhase::Boss) if b.retreating => {}
-            GameState::Playing(PlayPhase::Boss) => {
-                b.fight_ticks += 1;
-                b.timeout_ticks_left = b.timeout_ticks_left.saturating_sub(1);
-                b.blend_to(formula(b.phase, b.t));
-                if !frozen {
-                    b.age_telegraphs();
-                    self.warden_timeline(&mut b);
-                }
-                b.t += 1;
-            }
-            GameState::Playing(PlayPhase::BossDefeated) if b.retreating => {
-                b.y -= 1.5;
-            }
-            _ => {}
-        }
-        attach(&mut b);
-        self.boss = Some(b);
-    }
-
-    fn warden_timeline(&mut self, b: &mut Boss) {
-        let since = if b.phase == 1 {
-            b.t
-        } else if b.t < PHASE_BREAK_TICKS {
-            return;
-        } else {
-            if b.t == PHASE_BREAK_TICKS {
-                b.invulnerable = false;
-            }
-            b.t - PHASE_BREAK_TICKS
-        };
+    /// The Warden's phase timelines; returns a pattern whose telegraph
+    /// started this tick.
+    pub(crate) fn warden_timeline(&mut self, b: &mut Boss, since: u32) -> Option<PatternId> {
         let looped = if b.phase == 1 { P1_LOOP } else { P2_LOOP };
         let (lt, loops) = (since % looped, since / looped);
         let player = (self.player.x, self.player.y);
@@ -270,20 +195,15 @@ impl Game {
                 em.spiral(&sp, x, y, 0.0, (lt - 612) as f32 / 120.0);
             }
         }
-        if let Some(pattern) = started {
-            b.pattern = pattern;
-            self.events.push(GameEvent::BossPattern {
-                boss: b.kind,
-                pattern,
-            });
-        }
+        started
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::{Input, PLAYFIELD_WIDTH};
+    use crate::events::GameEvent;
+    use crate::game::{GameState, Input, PlayPhase, PLAYFIELD_WIDTH};
 
     fn fight() -> Game {
         let mut g = Game::with_seed(1);

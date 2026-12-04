@@ -276,6 +276,55 @@ mod tests {
     }
 
     #[test]
+    fn every_item_buys_sells_and_fails_on_its_own_paths() {
+        let mut g = game(20_000);
+        for item in Item::ALL {
+            let before = g.credits;
+            match item {
+                Item::Repair => {
+                    assert_eq!(g.shop_buy(item), Err(FailReason::FullHull));
+                    g.player.hull -= 1;
+                    g.shop_buy(item).unwrap();
+                    assert_eq!(g.player.hull, g.player.max_hull);
+                    assert_eq!(before - g.credits, REPAIR_PRICE);
+                    assert_eq!(g.shop_sell(item), None);
+                }
+                Item::ExtraShip => {}
+                _ => {
+                    while g.shop_buy(item).is_ok() {}
+                    let (level, max) = g.item_level(item);
+                    assert_eq!(level, max, "{item:?}");
+                    assert!(matches!(
+                        g.events.last(),
+                        Some(crate::events::GameEvent::ShopPurchaseFailed {
+                            reason: FailReason::MaxLevel,
+                            ..
+                        })
+                    ));
+                    let refund = g.item_refund(item).unwrap();
+                    assert_eq!(g.shop_sell(item), Some(refund));
+                    assert_eq!(g.item_level(item).0, level - 1);
+                }
+            }
+        }
+        assert_eq!(game(0).shop_buy(Item::Magnet), Err(FailReason::Funds));
+    }
+
+    #[test]
+    fn selling_a_capacitor_level_clamps_the_stocks() {
+        let mut g = game(2_000);
+        g.shop_buy(Item::Capacitor).unwrap();
+        g.shop_buy(Item::Capacitor).unwrap();
+        g.megablast.stocks = 3;
+        assert_eq!(g.megablast.capacity, 3);
+        g.shop_sell(Item::Capacitor);
+        assert_eq!((g.megablast.capacity, g.megablast.stocks), (2, 2));
+        g.shop_sell(Item::Capacitor);
+        assert_eq!((g.megablast.capacity, g.megablast.stocks), (1, 1));
+        assert!(g.megablast.full);
+    }
+
+    #[test]
     fn one_extra_ship_per_visit_and_max_lives() {
         let mut g = game(10_000);
         g.shop_buy(Item::ExtraShip).unwrap();

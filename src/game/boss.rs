@@ -80,19 +80,13 @@ pub struct Boss {
     pub(crate) from: (f32, f32),
     /// Timed out: leaving upward with no bounty (§10).
     pub(crate) retreating: bool,
+    /// Megalith: the Overload has run (§10.4).
+    pub(crate) overload_done: bool,
+    /// Megalith: phase ticks since the Overload ended (intervals ×1.5).
+    pub(crate) since_overload: Option<u32>,
 }
 
-// ---------------------------------------------------------------------
-// Legacy v1 boss (replaced by the phased bosses in steps S/12).
-// ---------------------------------------------------------------------
-
-use super::bullets::{Bullet, BulletKind};
 use crate::events::GameEvent;
-
-const LEGACY_HP: f32 = 1200.0;
-const LEGACY_RADIUS: f32 = 30.0;
-const LEGACY_PATTERN_TICKS: u32 = 240;
-const LEGACY_BULLET_SPEED: f32 = 160.0;
 
 impl Boss {
     /// A boss with no parts and one phase of `hp`, at (x, y).
@@ -125,74 +119,90 @@ impl Boss {
             stream_aim: 0.0,
             from: (x, y),
             retreating: false,
+            overload_done: false,
+            since_overload: None,
         }
     }
 
-    pub(crate) fn legacy(kind: BossKind) -> Self {
-        Self::new(
-            kind,
-            super::PLAYFIELD_WIDTH / 2.0,
-            super::PLAYFIELD_HEIGHT / 3.0,
-            LEGACY_HP,
-            LEGACY_RADIUS,
-        )
+    /// The boss `kind` above the field, ready for its WARNING + entrance.
+    pub fn spawn(kind: BossKind) -> Self {
+        match kind {
+            BossKind::Sentinel | BossKind::SentinelMk2 => super::sentinel::new_sentinel(kind),
+            BossKind::Warden => super::warden::new_warden(),
+            BossKind::Crucible => super::crucible::new_crucible(),
+            BossKind::Megalith => super::megalith::new_megalith(),
+        }
     }
 
-    /// v1 behaviour: hold still, cycle aimed shot / wall / spiral every 2 s.
-    pub(crate) fn legacy_update(
-        &mut self,
-        bullets: &mut Vec<Bullet>,
-        player: (f32, f32),
-        events: &mut Vec<GameEvent>,
-    ) {
-        self.prev_x = self.x;
-        self.prev_y = self.y;
-        self.hit_flash = self.hit_flash.saturating_sub(1);
-        self.loop_ticks += 1;
-        if !self.loop_ticks.is_multiple_of(LEGACY_PATTERN_TICKS) {
-            return;
+    /// Parts of `kind` at `offsets` from the core, all alive with `hp`.
+    pub(crate) fn with_parts(
+        mut self,
+        kind: PartKind,
+        offsets: &[(f32, f32)],
+        r: f32,
+        hp: f32,
+    ) -> Self {
+        let base = self.parts.len() as u8;
+        for (i, &(dx, dy)) in offsets.iter().enumerate() {
+            let (x, y) = (self.x + dx, self.y + dy);
+            self.parts.push(Part {
+                id: base + i as u8,
+                kind,
+                x,
+                y,
+                prev_x: x,
+                prev_y: y,
+                radius: r,
+                hp,
+                max_hp: hp,
+                alive: true,
+                hit_flash: 0,
+                telegraph: None,
+            });
         }
-        let pattern = (self.loop_ticks / LEGACY_PATTERN_TICKS) % 3;
-        self.pattern = [
-            PatternId::WardenGateFan,
-            PatternId::WardenShutterWall,
-            PatternId::WardenHaloRing,
-        ][pattern as usize];
-        events.push(GameEvent::BossPattern {
-            boss: self.kind,
-            pattern: self.pattern,
-        });
-        let v = LEGACY_BULLET_SPEED;
-        match pattern {
-            0 => {
-                let a = super::patterns::aim(self.x, self.y, player.0, player.1);
-                let (dx, dy) = super::patterns::dir(a);
-                bullets.push(Bullet::new(
-                    BulletKind::Pellet,
-                    self.x,
-                    self.y,
-                    dx * v,
-                    dy * v,
-                ));
-            }
-            1 => {
-                let slot = super::PLAYFIELD_WIDTH / 10.0;
-                for i in (0..10).filter(|&i| i != 5) {
-                    let x = (i as f32 + 0.5) * slot;
-                    bullets.push(Bullet::new(BulletKind::Orb, x, self.y, 0.0, v));
-                }
-            }
-            _ => {
-                let offset = self.loop_ticks as f32 / 120.0 * 0.6;
-                for i in 0..12 {
-                    let a = offset + i as f32 * std::f32::consts::TAU / 12.0;
-                    let (vx, vy) = (v * a.cos(), v * a.sin());
-                    bullets.push(Bullet::new(BulletKind::Pellet, self.x, self.y, vx, vy));
-                }
-            }
+        self
+    }
+
+    /// Moves every part to the core + its offset (in part order).
+    pub(crate) fn place_parts(&mut self, offsets: &[(f32, f32)]) {
+        let (x, y) = (self.x, self.y);
+        for (p, &(dx, dy)) in self.parts.iter_mut().zip(offsets) {
+            p.prev_x = p.x;
+            p.prev_y = p.y;
+            p.x = x + dx;
+            p.y = y + dy;
+            p.hit_flash = p.hit_flash.saturating_sub(1);
+        }
+    }
+
+    /// A contact capsule from core-relative (ax, ay)–(bx, by).
+    pub(crate) fn capsule(&self, ax: f32, ay: f32, bx: f32, by: f32, r: f32) -> Capsule {
+        Capsule {
+            ax: self.x + ax,
+            ay: self.y + ay,
+            bx: self.x + bx,
+            by: self.y + by,
+            r,
+        }
+    }
+
+    /// The live part `id`'s position, if it is alive.
+    pub(crate) fn part_at(&self, id: usize) -> Option<(f32, f32)> {
+        self.parts.get(id).filter(|p| p.alive).map(|p| (p.x, p.y))
+    }
+
+    /// Sets a telegraph on part `id` if it is alive.
+    pub(crate) fn part_telegraph(&mut self, id: usize, t: Telegraph) {
+        if let Some(p) = self.parts.get_mut(id).filter(|p| p.alive) {
+            p.telegraph = Some(t);
         }
     }
 }
+
+/// Every boss enters from here, above the field.
+pub const ENTRANCE_Y: f32 = -90.0;
+/// A timed-out boss leaves upward at this speed (§10.1).
+pub const RETREAT_SPEED: f32 = 200.0;
 
 // ---------------------------------------------------------------------
 // Shared boss rules (§10): parts, phase breaks, timeout, defeat.
@@ -210,10 +220,10 @@ pub const PART_CHARGE: f32 = 200.0;
 /// Phase-start blend to the movement formula (§10 Movement).
 pub const BLEND_TICKS: u32 = 120;
 
-/// Credits a destroyed part drops (§6.3: a Warden pod is worth 40).
+/// Credits a destroyed part drops (§6.1, checked against the §6.3 rows).
 pub fn part_credits(kind: PartKind) -> u32 {
     match kind {
-        PartKind::SentinelWing => 25,
+        PartKind::SentinelWing => 20,
         PartKind::WardenPod => 40,
         PartKind::CrucibleArm => 60,
         PartKind::MegalithPylon | PartKind::MegalithCannon => 80,
@@ -319,12 +329,24 @@ impl Game {
             self.drop_chips(x, y, part_credits(pk));
         }
         if let Some(phase) = phase_break {
+            // The Crucible's surviving arms break off harmlessly (§10.3).
+            if let Some(b) = self
+                .boss
+                .as_mut()
+                .filter(|b| b.kind == BossKind::Crucible && phase == 3)
+            {
+                for p in &mut b.parts {
+                    p.alive = false;
+                    p.telegraph = None;
+                }
+            }
             self.add_hitstop(PHASE_BREAK_HITSTOP);
             self.auto_cancel(CancelCause::PhaseBreak);
             self.chain_add(10);
             self.events
                 .push(GameEvent::BossPhaseChanged { boss: kind, phase });
         }
+        self.check_overload();
         if timed_out {
             if let Some(b) = &mut self.boss {
                 b.retreating = true;
@@ -346,9 +368,116 @@ impl Game {
 impl Boss {
     /// Max HP of phase `n` (1-based).
     pub(crate) fn phase_max_hp_for(&self, n: u8) -> f32 {
-        match self.kind {
-            BossKind::Warden => super::warden::PHASE_HP[(n as usize - 1).min(1)],
-            _ => self.phase_max_hp,
+        let table: &[f32] = match self.kind {
+            BossKind::Warden => &super::warden::PHASE_HP,
+            BossKind::Crucible => &super::crucible::PHASE_HP,
+            BossKind::Megalith => &super::megalith::PHASE_HP,
+            BossKind::Sentinel | BossKind::SentinelMk2 => return self.phase_max_hp,
+        };
+        table[(n as usize - 1).min(table.len() - 1)]
+    }
+}
+
+impl Game {
+    /// One boss tick (§10 shared rules): the entrance under the WARNING,
+    /// the phase-start blend to the movement formula, the phase timeline
+    /// (frozen under a shockwave and during a phase break) and the retreat.
+    pub(crate) fn tick_boss(&mut self, frozen: bool) {
+        let Some(mut b) = self.boss.take() else {
+            return;
+        };
+        b.prev_x = b.x;
+        b.prev_y = b.y;
+        b.hit_flash = b.hit_flash.saturating_sub(1);
+        match self.state {
+            GameState::Playing(PlayPhase::MidBossWarning | PlayPhase::BossWarning) => {
+                let k = smoothstep(b.entrance_progress);
+                let (sx, sy) = formula(&b);
+                b.x = sx;
+                b.y = ENTRANCE_Y + (sy - ENTRANCE_Y) * k;
+                b.from = (b.x, b.y);
+            }
+            GameState::Playing(PlayPhase::MidBoss | PlayPhase::Boss) if !b.retreating => {
+                b.fight_ticks += 1;
+                b.timeout_ticks_left = b.timeout_ticks_left.saturating_sub(1);
+                if b.phase > 1 && b.t == PHASE_BREAK_TICKS {
+                    b.invulnerable = false;
+                }
+                if b.overload.is_none() {
+                    b.blend_to(formula(&b));
+                }
+                if !frozen {
+                    b.age_telegraphs();
+                    if b.overload.is_some() {
+                        self.megalith_overload(&mut b);
+                    } else if b.phase == 1 || b.t >= PHASE_BREAK_TICKS {
+                        let since = if b.phase == 1 {
+                            b.t
+                        } else {
+                            b.t - PHASE_BREAK_TICKS
+                        };
+                        self.boss_timeline(&mut b, since);
+                    }
+                }
+                b.t += 1;
+            }
+            GameState::Playing(PlayPhase::BossDefeated) if b.retreating => {
+                b.y -= RETREAT_SPEED / 120.0;
+            }
+            _ => {}
         }
+        attach(&mut b);
+        self.boss = Some(b);
+    }
+
+    /// The phase timeline of `b` at `since` ticks after its loop start.
+    fn boss_timeline(&mut self, b: &mut Boss, since: u32) {
+        let started = match b.kind {
+            BossKind::Sentinel | BossKind::SentinelMk2 => self.sentinel_timeline(b, since),
+            BossKind::Warden => self.warden_timeline(b, since),
+            BossKind::Crucible => self.crucible_timeline(b, since),
+            BossKind::Megalith => self.megalith_timeline(b, since),
+        };
+        if let Some(pattern) = started {
+            b.pattern = pattern;
+            self.events.push(GameEvent::BossPattern {
+                boss: b.kind,
+                pattern,
+            });
+        }
+    }
+
+    /// An `Emitter` aimed at the player core.
+    pub(crate) fn emitter(&mut self) -> super::patterns::Emitter<'_> {
+        super::patterns::Emitter {
+            bullets: &mut self.enemy_bullets,
+            telemetry: &mut self.telemetry,
+            player: (self.player.x, self.player.y),
+        }
+    }
+}
+
+/// Where `b` wants to be at its phase time (§10 Movement).
+fn formula(b: &Boss) -> (f32, f32) {
+    let s = b.t as f32 / 120.0;
+    let sway = |amp: f32, w: f32| 300.0 + amp * (w * s).sin();
+    match (b.kind, b.phase) {
+        (BossKind::Sentinel | BossKind::SentinelMk2, _) => (sway(110.0, 0.6), 170.0),
+        (BossKind::Warden, p) => super::warden::formula(p, b.t),
+        (BossKind::Crucible, 1) => (sway(60.0, 0.3), 170.0),
+        (BossKind::Crucible, 2) => (300.0, 170.0),
+        (BossKind::Crucible, _) => (sway(140.0, 0.45), 190.0),
+        (BossKind::Megalith, 1 | 2) => (sway(80.0, 0.25), 150.0),
+        (BossKind::Megalith, _) => (sway(100.0, 0.35), 210.0),
+    }
+}
+
+/// Parts and hull capsules follow the core.
+fn attach(b: &mut Boss) {
+    match b.kind {
+        BossKind::Sentinel | BossKind::SentinelMk2 => super::sentinel::attach(b),
+        BossKind::Warden => super::warden::attach(b),
+        BossKind::Crucible => super::crucible::attach(b),
+        BossKind::Megalith => super::megalith::attach(b),
     }
 }

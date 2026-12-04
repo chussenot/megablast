@@ -311,6 +311,14 @@ impl Game {
         if loom_telegraph {
             self.show_hint(Hint::Focus);
         }
+        // The first money run (Hook path) while its chips are on screen.
+        let money_run = self
+            .enemies
+            .iter()
+            .any(|e| matches!(e.motion.path, Path::Hook { .. }));
+        if money_run && self.has_chips() {
+            self.show_hint(Hint::CollectLine);
+        }
     }
 
     fn set_pace(&mut self, pace: Pace) {
@@ -328,18 +336,7 @@ impl Game {
         }
         for a in due {
             match a {
-                Action::Warn(w) => {
-                    if w.edge == Edge::Bottom {
-                        self.show_hint(Hint::RearWarning);
-                    }
-                    self.events.push(GameEvent::EdgeWarning {
-                        edge: w.edge,
-                        offset: w.offset,
-                        kind: w.kind,
-                        duration: w.duration,
-                    });
-                    self.edge_warnings.push(w);
-                }
+                Action::Warn(w) => self.warn_edge(w),
                 Action::Spawn(o) => self.spawn_order(&o, def),
             }
         }
@@ -363,6 +360,48 @@ impl Game {
         };
         self.set_pace(pace);
         self.set_state(GameState::Playing(gate));
+    }
+
+    /// Shows an edge chevron (§7.3 rule 3).
+    pub(crate) fn warn_edge(&mut self, w: EdgeWarning) {
+        if w.edge == Edge::Bottom {
+            self.show_hint(Hint::RearWarning);
+        }
+        self.events.push(GameEvent::EdgeWarning {
+            edge: w.edge,
+            offset: w.offset,
+            kind: w.kind,
+            duration: w.duration,
+        });
+        self.edge_warnings.push(w);
+    }
+
+    /// A boss's hatch drop (Crucible Riser Drop, Megalith Rear Guard):
+    /// Risers of sector `n` from the bottom at `xs`. `warn` shows the
+    /// chevrons; otherwise they enter now.
+    pub(crate) fn hatch_risers(&mut self, n: u8, xs: &[f32], warn: bool) {
+        for &offset in xs {
+            if warn {
+                self.warn_edge(EdgeWarning {
+                    edge: Edge::Bottom,
+                    offset,
+                    ticks_left: SIDE_WARNING_TICKS,
+                    duration: SIDE_WARNING_TICKS,
+                    kind: EnemyKind::Riser,
+                });
+                continue;
+            }
+            let o = SpawnOrder {
+                kind: EnemyKind::Riser,
+                edge: Edge::Bottom,
+                offset,
+                depth: 0.0,
+                path: enemies::default_path(EnemyKind::Riser),
+                ov: Ov::NONE,
+                stagger: 0,
+            };
+            self.spawn_order(&o, crate::levels::defaults(n));
+        }
     }
 
     /// Spawns one released enemy.
@@ -400,11 +439,7 @@ impl Game {
         } else {
             (sector.boss.1, PlayPhase::BossWarning)
         };
-        let mut boss = if kind == BossKind::Warden {
-            super::warden::new_warden()
-        } else {
-            Boss::legacy(kind)
-        };
+        let mut boss = Boss::spawn(kind);
         boss.invulnerable = true;
         boss.entrance_progress = 0.0;
         self.boss = Some(boss);
