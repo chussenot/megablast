@@ -113,8 +113,8 @@ pub fn update(
     enemies: &mut [Enemy],
     bullets: &mut Vec<Bullet>,
     scroll_dy: f32,
-    player_x: f32,
-    player_y: f32,
+    (player_x, player_y): (f32, f32),
+    fire_frozen: bool,
     dt: f32,
     events: &mut Vec<GameEvent>,
 ) {
@@ -146,7 +146,7 @@ pub fn update(
                 e.t += dt;
                 e.y += scroll_dy;
                 e.facing = (player_x - e.x).atan2(e.y - player_y);
-                if crosses(before, e.t, TURRET_FIRE_INTERVAL) {
+                if !fire_frozen && crosses(before, e.t, TURRET_FIRE_INTERVAL) {
                     let b = aimed(e.x, e.y, player_x, player_y, TURRET_BULLET_SPEED);
                     fire(e, bullets, vec![b], events);
                 }
@@ -160,7 +160,7 @@ pub fn update(
                 e.phase += dt * WEAVER_FREQUENCY;
                 e.x = e.anchor_x + WEAVER_AMPLITUDE_X * e.phase.sin();
                 e.y = e.anchor_y + WEAVER_AMPLITUDE_Y * (2.0 * e.phase).sin();
-                if crosses(before, e.t, WEAVER_FIRE_INTERVAL) {
+                if !fire_frozen && crosses(before, e.t, WEAVER_FIRE_INTERVAL) {
                     let b = Bullet::new(BulletKind::Pellet, e.x, e.y, 0.0, WEAVER_BULLET_SPEED);
                     fire(e, bullets, vec![b], events);
                 }

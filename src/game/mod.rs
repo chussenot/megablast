@@ -24,7 +24,7 @@ pub mod weapons;
 
 mod collide;
 
-use crate::events::{GameEvent, KillCause};
+use crate::events::{CancelCause, GameEvent, KillCause};
 use crate::levels::{self, Edge, Pace};
 
 pub use boss::{Boss, Capsule, Part, PartId, PartKind};
@@ -54,10 +54,6 @@ const BULLET_LIFETIME: u16 = 12 * 120;
 /// entering (§7.3 rule 4).
 const ENEMY_CULL_MARGIN: f32 = 48.0;
 const ENEMY_ENTRY_LIMIT: u32 = 12 * 120;
-/// Chips are lost below this y (§6.2).
-const PICKUP_LOST_Y: f32 = 820.0;
-/// Vacuum homing speed (§6.2).
-const VACUUM_SPEED: f32 = 900.0;
 /// BossDefeated lingers this long after the explosion chain.
 const DEFEAT_LINGER_TICKS: u32 = 120;
 const STARTING_LIVES: u8 = 3;
@@ -258,6 +254,10 @@ pub struct Game {
     pub(crate) shop_state: shop::ShopState,
     /// This sector's counters for the tally (§11).
     pub(crate) stats: scoring::SectorStats,
+    /// A Megablast press latched (also during hitstop, §1).
+    megablast_latch: bool,
+    /// Colliders the current shockwave already hit (enemy ids, boss ids).
+    pub(crate) megablast_hit: Vec<u32>,
 }
 
 impl Default for Game {
@@ -334,6 +334,8 @@ impl Game {
             next_id: 1,
             shop_state: shop::ShopState::default(),
             stats: scoring::SectorStats::default(),
+            megablast_latch: false,
+            megablast_hit: Vec::new(),
         }
     }
 
@@ -382,6 +384,9 @@ impl Game {
         self.state_ticks = self.state_ticks.saturating_add(1);
         self.update_repeat(input);
         let pause = self.pressed(input, |i| i.pause);
+        if self.state.in_sector() && self.pressed(input, |i| i.megablast) {
+            self.megablast_latch = true;
+        }
         match self.state {
             GameState::SectorIntro | GameState::Playing(_) if self.resume_freeze > 0 => {
                 self.resume_freeze -= 1;
@@ -428,6 +433,9 @@ impl Game {
                 self.hint = None;
             }
         }
+        let fired_megablast = std::mem::take(&mut self.megablast_latch)
+            && self.state.is_playing()
+            && self.try_megablast();
         let fire = input.fire && self.player.alive;
         let (px, py, focus) = (self.player.x, self.player.y, self.player.focus);
         weapons::update_drones(&mut self.drones, px, py, focus, dt);
@@ -445,18 +453,20 @@ impl Game {
             .retain(|s| inside(s.x, s.y, SHOT_CULL_MARGIN));
 
         let target = (self.player.x, self.player.y);
+        // Enemy fire, telegraphs and boss clocks freeze under a shockwave.
+        let frozen = self.megablast.shockwave.is_some();
         enemies::update(
             &mut self.enemies,
             &mut self.enemy_bullets,
             scroll_dy,
-            target.0,
-            target.1,
+            target,
+            frozen,
             dt,
             &mut self.events,
         );
         self.cull_enemies();
         let defeated = self.state == GameState::Playing(PlayPhase::BossDefeated);
-        if let Some(boss) = self.boss.as_mut().filter(|_| !defeated) {
+        if let Some(boss) = self.boss.as_mut().filter(|_| !defeated && !frozen) {
             boss.legacy_update(&mut self.enemy_bullets, target, &mut self.events);
         }
         enemies::advance_bullets(&mut self.enemy_bullets, dt);
@@ -488,6 +498,9 @@ impl Game {
             self.set_state(GameState::Playing(PlayPhase::Boss));
         }
 
+        if !fired_megablast {
+            self.tick_shockwave();
+        }
         if !defeated {
             self.resolve_collisions();
         }
@@ -512,40 +525,6 @@ impl Game {
         });
         for (id, kind) in escaped {
             self.events.push(GameEvent::EnemyEscaped { id, kind });
-        }
-    }
-
-    /// Chips fall; during a vacuum every pickup homes on the ship.
-    fn advance_pickups(&mut self, dt: f32) {
-        let vacuum = self.state == GameState::Playing(PlayPhase::BossDefeated);
-        let (px, py) = (self.player.x, self.player.y);
-        let mut expired = Vec::new();
-        for p in &mut self.pickups {
-            p.prev_x = p.x;
-            p.prev_y = p.y;
-            p.age = p.age.saturating_add(1);
-            if vacuum {
-                p.homing = true;
-                let (dx, dy) = (px - p.x, py - p.y);
-                let d = dx.hypot(dy).max(f32::EPSILON);
-                p.vx = VACUUM_SPEED * dx / d;
-                p.vy = VACUUM_SPEED * dy / d;
-                let step = (VACUUM_SPEED * dt).min(d);
-                p.x += dx / d * step;
-                p.y += dy / d * step;
-            } else if p.kind == PickupKind::PowerCore {
-                if !Game::advance_power_core(p, dt) {
-                    expired.push((p.x, p.y));
-                }
-            } else {
-                p.x += p.vx * dt;
-                p.y += p.vy * dt;
-            }
-        }
-        self.pickups
-            .retain(|p| p.y <= PICKUP_LOST_Y && p.ticks_left > 0);
-        for (x, y) in expired {
-            self.events.push(GameEvent::PowerCoreExpired { x, y });
         }
     }
 
@@ -677,54 +656,6 @@ impl Game {
         self.drop_chips(e.x, e.y, st.credits);
     }
 
-    /// Drops `value` credits as Chip5s and Chip1s.
-    fn drop_chips(&mut self, x: f32, y: f32, value: u32) {
-        let chips = (0..value / 5)
-            .map(|_| (PickupKind::Chip5, 5))
-            .chain((0..value % 5).map(|_| (PickupKind::Chip1, 1)))
-            .collect::<Vec<_>>();
-        let n = chips.len();
-        for (i, (kind, v)) in chips.into_iter().enumerate() {
-            let id = self.next_id();
-            let dx = (i as f32 - (n as f32 - 1.0) / 2.0) * 6.0;
-            self.pickups
-                .push(Pickup::new(id, kind, x + dx, y, 0.0, 100.0, v));
-        }
-    }
-
-    fn collect_pickups(&mut self) {
-        if !self.player.alive {
-            return;
-        }
-        let (px, py) = (self.player.x, self.player.y);
-        let mut collected = 0;
-        let mut cores = Vec::new();
-        self.pickups.retain(|p| {
-            let reach = match p.kind {
-                PickupKind::PowerCore => damage::CORE_PICKUP_RADIUS,
-                _ => player::PICKUP_RADIUS + p.kind.radius(),
-            };
-            let hit = (p.x - px).hypot(p.y - py) <= reach;
-            match (hit, p.kind) {
-                (true, PickupKind::PowerCore) => cores.push(*p),
-                (true, _) => collected += p.value,
-                _ => {}
-            }
-            !hit
-        });
-        for core in cores {
-            self.recover_power_core(&core);
-        }
-        if collected > 0 {
-            self.credits += collected;
-            self.events.push(GameEvent::CreditCollected {
-                value: collected,
-                x: px,
-                y: py,
-            });
-        }
-    }
-
     fn check_boss_defeated(&mut self) {
         if self.state == GameState::Playing(PlayPhase::BossDefeated) {
             return;
@@ -743,7 +674,12 @@ impl Game {
             y,
             time_s: 0.0,
         });
-        self.enemy_bullets.clear();
+        let cause = if kind.is_midboss() {
+            CancelCause::MidBossDefeat
+        } else {
+            CancelCause::BossDefeat
+        };
+        self.auto_cancel(cause);
         self.drop_chips(x, y, boss_bounty(kind));
         self.set_state(GameState::Playing(PlayPhase::BossDefeated));
     }
@@ -772,7 +708,7 @@ enum Target {
 }
 
 /// Tie-break ids of boss colliders: after every enemy id.
-const BOSS_CORE_ID: u32 = u32::MAX - 16;
+pub(crate) const BOSS_CORE_ID: u32 = u32::MAX - 16;
 
 /// Inside the playfield grown by `margin` on every side.
 fn inside(x: f32, y: f32, margin: f32) -> bool {
