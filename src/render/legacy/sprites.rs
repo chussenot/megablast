@@ -18,7 +18,7 @@ use crate::game::weapons;
 /// loadout (tier 4 + side + rear + 2 drones) can keep several volleys'
 /// worth of shots alive on screen at once. Bump again if a future wave's
 /// worst-case frame needs more than this reserves.
-pub(super) const MAX_ENTITY_QUADS: usize = 512;
+pub(crate) const MAX_ENTITY_QUADS: usize = 512;
 
 /// Ship hull color -- a cool cyan-white so it reads clearly against the
 /// dim starfield background.
@@ -54,7 +54,7 @@ const DEATH_PARTICLE_MAX_HALF_SIZE: f32 = 5.0;
 /// Seconds a fragment takes to shrink from its starting size to nothing
 /// -- short enough to read as a burst flash, not a lingering effect
 /// (spec: "Juice, all cheap").
-pub(super) const DEATH_PARTICLE_LIFETIME: f32 = 0.25;
+pub(crate) const DEATH_PARTICLE_LIFETIME: f32 = 0.25;
 
 /// One "shrinking quad" fragment of an enemy-death burst. `render()`
 /// spawns `DEATH_PARTICLE_COUNT` of these per `GameEvent::EnemyDied` and
@@ -64,7 +64,7 @@ pub(super) const DEATH_PARTICLE_LIFETIME: f32 = 0.25;
 /// approximation, since `Renderer` (which owns this list across frames)
 /// is where that state lives.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct DeathParticle {
+pub(crate) struct DeathParticle {
     x: f32,
     y: f32,
     base_half_size: f32,
@@ -73,7 +73,7 @@ pub(super) struct DeathParticle {
 
 /// Spawns one death burst (`DEATH_PARTICLE_COUNT` fragments) scattered
 /// around `(x, y)`, each with a randomized size and full starting life.
-pub(super) fn spawn_death_particles(x: f32, y: f32) -> Vec<DeathParticle> {
+pub(crate) fn spawn_death_particles(x: f32, y: f32) -> Vec<DeathParticle> {
     (0..DEATH_PARTICLE_COUNT)
         .map(|_| DeathParticle {
             x: x + rand::random_range(-DEATH_PARTICLE_SPREAD..=DEATH_PARTICLE_SPREAD),
@@ -88,7 +88,7 @@ pub(super) fn spawn_death_particles(x: f32, y: f32) -> Vec<DeathParticle> {
 
 /// Ages every fragment in `particles` by `dt` seconds and drops the ones
 /// that have fully shrunk away -- called once per `Renderer::render`.
-pub(super) fn decay_death_particles(particles: &mut Vec<DeathParticle>, dt: f32) {
+pub(crate) fn decay_death_particles(particles: &mut Vec<DeathParticle>, dt: f32) {
     for p in particles.iter_mut() {
         p.life -= dt;
     }
@@ -108,7 +108,7 @@ pub(super) fn decay_death_particles(particles: &mut Vec<DeathParticle>, dt: f32)
 /// -- no simulation logic lives in this file; only the ship's own
 /// position needs the prev/current interpolation `render::mod`'s caller
 /// already did for `player_x`/`player_y`.
-pub(super) fn build(
+pub(crate) fn build(
     player_x: f32,
     player_y: f32,
     game: &crate::game::Game,

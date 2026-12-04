@@ -11,16 +11,27 @@
 //! swapchain image via `Renderer::render`, or an offscreen texture via
 //! `Renderer::render_to` + `offscreen::OffscreenTarget` (headless tools,
 //! `Renderer::new_headless`). `frame_events` drives Wave 5
-//! `juice-fx`: muzzle flash and enemy-death bursts (`sprites::build`), HP
-//! bar flash (`hud::build`), and screen shake (`Renderer::shake_timer`,
+//! `juice-fx`: muzzle flash and enemy-death bursts (`legacy::sprites::build`), HP
+//! bar flash (`legacy::hud::build`), and screen shake (`Renderer::shake_timer`,
 //! applied as a shared per-frame offset on every instance below).
 //! Background + entities + text is exactly the module's <= 3 draw call
 //! budget.
 
-mod background;
-mod hud;
+pub mod background;
+pub mod entities;
+pub mod frame;
+pub mod fx;
+pub mod hud;
+pub mod layers;
+mod legacy;
 pub mod offscreen;
-mod sprites;
+pub mod palette;
+pub mod scene;
+pub mod scenes;
+pub mod screens;
+pub mod shapes;
+pub mod text;
+pub mod viewport;
 
 use std::future::Future;
 use std::mem::size_of;
@@ -97,12 +108,13 @@ impl QuadInstance {
 /// Ceiling on total quad instances the instance buffer has room for: the
 /// background layers (`background::BACKGROUND_QUAD_COUNT` -- both
 /// starfield layers plus the terrain band) plus headroom for entities
-/// (`sprites::MAX_ENTITY_QUADS`) plus the HUD's own quads (e.g. an HP
+/// (`legacy::sprites::MAX_ENTITY_QUADS`) plus the HUD's own quads (e.g. an HP
 /// bar, `hud::MAX_HUD_QUADS`) -- bump whichever constant in its own file
 /// if a future wave's worst-case frame needs more room than it already
 /// reserves.
-const MAX_QUADS: usize =
-    background::BACKGROUND_QUAD_COUNT + sprites::MAX_ENTITY_QUADS + hud::MAX_HUD_QUADS;
+const MAX_QUADS: usize = legacy::background::BACKGROUND_QUAD_COUNT
+    + legacy::sprites::MAX_ENTITY_QUADS
+    + legacy::hud::MAX_HUD_QUADS;
 
 /// Approximation of one frame's wall-clock duration, used to decay the
 /// screen-shake timer and enemy-death particles' life. `render()` has no
@@ -207,13 +219,13 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 fn apply_juice_events(
     frame_events: &[GameEvent],
     shake_timer: &mut f32,
-    death_particles: &mut Vec<sprites::DeathParticle>,
+    death_particles: &mut Vec<legacy::sprites::DeathParticle>,
 ) {
     for event in frame_events {
         match event {
             GameEvent::BossHit { .. } => *shake_timer = SHAKE_DURATION,
             GameEvent::EnemyDied { x, y, .. } => {
-                death_particles.extend(sprites::spawn_death_particles(*x, *y));
+                death_particles.extend(legacy::sprites::spawn_death_particles(*x, *y));
             }
             _ => {}
         }
@@ -238,7 +250,7 @@ impl RenderState {
 /// buffer, shaped and ready to hand to `TextRenderer::prepare` via a
 /// `TextArea` -- same helper shape as arkanoid's `make_line_buffer`.
 /// `wrap_width` also doubles as the box `align` centers/aligns within;
-/// callers building HUD text (`hud::build`) pass the full surface width
+/// callers building HUD text (`legacy::hud::build`) pass the full surface width
 /// for anything that should center across the screen.
 pub(super) fn make_line_buffer(
     font_system: &mut FontSystem,
@@ -321,7 +333,7 @@ pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
     quad_vertex_buffer: wgpu::Buffer,
     instance_buffer: wgpu::Buffer,
-    starfield: background::Starfield,
+    starfield: legacy::background::Starfield,
     // -- text: HUD cash/score/level, shop screen (Wave 4), any future
     // overlay -- ported from arkanoid's identical setup.
     font_system: FontSystem,
@@ -335,8 +347,8 @@ pub struct Renderer {
     shake_timer: f32,
     // -- Wave 5 `juice-fx`: enemy-death burst fragments that outlive a
     // single frame, decayed and pruned every `render()` call -- see
-    // `sprites::DeathParticle`.
-    death_particles: Vec<sprites::DeathParticle>,
+    // `legacy::sprites::DeathParticle`.
+    death_particles: Vec<legacy::sprites::DeathParticle>,
 }
 
 /// Options for [`Renderer::new_headless`].
@@ -568,7 +580,7 @@ impl Renderer {
             pipeline,
             quad_vertex_buffer,
             instance_buffer,
-            starfield: background::Starfield::new(),
+            starfield: legacy::background::Starfield::new(),
             font_system,
             swash_cache,
             viewport,
@@ -629,7 +641,7 @@ impl Renderer {
             &mut self.death_particles,
         );
         self.shake_timer = (self.shake_timer - APPROX_FRAME_DT).max(0.0);
-        sprites::decay_death_particles(&mut self.death_particles, APPROX_FRAME_DT);
+        legacy::sprites::decay_death_particles(&mut self.death_particles, APPROX_FRAME_DT);
     }
 
     /// Draws one frame into the window's surface and presents it -- the
@@ -720,11 +732,11 @@ impl Renderer {
 
         let drawn = RenderState::lerp(prev, &RenderState::from(current), alpha);
 
-        let hud_draw = hud::build(&mut self.font_system, current, frame_events);
+        let hud_draw = legacy::hud::build(&mut self.font_system, current, frame_events);
 
         let mut instances = self.starfield.instances(drawn.scroll_y);
         let entity_start = instances.len() as u32;
-        instances.extend(sprites::build(
+        instances.extend(legacy::sprites::build(
             drawn.player_x,
             drawn.player_y,
             current,
