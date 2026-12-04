@@ -296,8 +296,9 @@ player death, boss phase/defeat and the music one-shots at 1.0.
 
 ## 5. Integration: rendering `.score` to audio
 
-**[PLANNED]** for the integration lane (build.rs + runtime). What the
-sources need:
+**[DONE]** in `build.rs` and `src/audio/` exactly as below; how the game
+plays the result (state machine, gains, throttling, offline capture) is in
+[docs/AUDIO.md](docs/AUDIO.md). What the sources need:
 
 - **Crate and feature.** `sonomorph` (git or path) as a
   **build-dependency** with feature `render-advanced` (compiles the C
@@ -352,6 +353,28 @@ sources need:
 - **P6. Measurement in the renderer.** `sonomorph-render --measure` printing
   integrated LUFS, true peak and the loop seam would remove the ffmpeg and
   numpy dependency from every consumer's preview script.
+
+Met by the integration (docs/AUDIO.md):
+
+- **P7. A master volume command.** The mixer has `MusicLevel` but no
+  level for effects, so the game's VOLUME scales each `Play`'s gain: an
+  effect already sounding (a 3.8 s `boss_defeated`) keeps the old level
+  when the player turns VOLUME down. Proposed: `Command::Volume(f32)`
+  applied before the soft limiter.
+- **P8. Voice priority.** Past `voices`, the mixer steals the oldest
+  voice, which is often the stinger or `megablast_fired` under a burst of
+  shots. The game throttles its rapid cues and asks for 48 voices; a
+  `Sound::priority` (steal the lowest, never a `holds_music` sound) or a
+  per-sound instance cap would make that safe by construction.
+- **P9. A render's inputs.** A build script cannot know which files a
+  score reads without parsing its includes, so Megablast hashes every
+  `.inc` in the cue's and the shared directory. A
+  `advanced::score_inputs(path) -> Vec<PathBuf>` (the resolved include
+  tree, library samples excluded) would make the cache key exact.
+- **P10. A device-free `Output` fallback.** Every consumer writes the
+  same "no device, so play nothing" wrapper around `Output::open`; an
+  `Output::open_or_silent()` (commands accepted and dropped) would remove
+  it.
 
 ## 7. Music director's review log
 

@@ -8,6 +8,7 @@
 //! `game/`, `levels` or `events` touches wgpu/winit/IO; every GPU/window
 //! type lives under `render/`.
 
+pub mod audio;
 pub mod events;
 pub mod game;
 pub mod levels;

@@ -40,6 +40,12 @@ mise run snapshot -- --scenario boss --out shots
 mise run playtest -- -t 30 -e 5               # record the autopilot under Xvfb
 ```
 
+The soundtrack and effects are Sonomorph scores under `audio/`, rendered
+by `build.rs` (a C compiler and, on Linux, `libasound2-dev` are needed).
+`cargo build --no-default-features` builds a silent game without either;
+`MEGABLAST_MUTE=1` silences a normal build. See
+[docs/AUDIO.md](docs/AUDIO.md).
+
 ## Studio tooling
 
 Headless instruments for playing and looking at the game without a
