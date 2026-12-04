@@ -26,7 +26,7 @@ pub mod weapons;
 mod collide;
 
 use crate::events::{CancelCause, GameEvent, KillCause};
-use crate::levels::{self, Edge, Pace};
+use crate::levels::{self, Pace};
 
 pub use boss::{Boss, Capsule, Part, PartId, PartKind};
 pub use bullets::{Beam, BeamKind, BeamState, Bullet, BulletKind};
@@ -282,7 +282,7 @@ impl Game {
     /// A game on the title screen whose runs are fully determined by
     /// `seed` and the input sequence.
     pub fn with_seed(seed: u64) -> Self {
-        let script = levels::level(1).expect("level 1 exists");
+        let sector = levels::SECTOR_1;
         Self {
             events: Vec::new(),
             state: GameState::Title,
@@ -291,7 +291,7 @@ impl Game {
             sector: 1,
             sector_name: "HALO DRIFT",
             scroll_y: 0.0,
-            scroll_speed: script.scroll_speed,
+            scroll_speed: sector.scroll_speed(0.0),
             bg_scroll_y: 0.0,
             hitstop: 0,
             score: 0,
@@ -333,7 +333,7 @@ impl Game {
             base_seed: seed,
             run_index: 0,
             run_high_start: 0,
-            scheduler: waves::Scheduler::new(script),
+            scheduler: waves::Scheduler::new(sector),
             next_id: 1,
             shop_state: shop::ShopState::default(),
             stats: scoring::SectorStats::default(),
@@ -420,9 +420,7 @@ impl Game {
 
     fn tick_playing(&mut self, input: &Input, dt: f32) {
         self.world_ticks += 1;
-        let scroll_dy = self.scroll_speed * dt;
-        self.scroll_y += scroll_dy;
-        self.bg_scroll_y += scroll_dy;
+        let scroll_dy = self.advance_scroll(dt);
 
         if input.fire != self.player.firing {
             self.player.firing = input.fire;
@@ -472,7 +470,11 @@ impl Game {
         enemies::update(&mut self.enemies, &mut world, dt);
         self.cull_enemies();
         let defeated = self.state == GameState::Playing(PlayPhase::BossDefeated);
-        if let Some(boss) = self.boss.as_mut().filter(|_| !defeated && !frozen) {
+        let fighting = matches!(
+            self.state,
+            GameState::Playing(PlayPhase::MidBoss | PlayPhase::Boss)
+        );
+        if let Some(boss) = self.boss.as_mut().filter(|_| fighting && !frozen) {
             boss.legacy_update(&mut self.enemy_bullets, target, &mut self.events);
         }
         enemies::advance_bullets(&mut self.enemy_bullets, dt);
@@ -484,32 +486,7 @@ impl Game {
             .retain(|b| inside(b.x, b.y, BULLET_CULL_MARGIN + b.radius) && b.age < BULLET_LIFETIME);
         self.advance_pickups(dt);
 
-        for (kind, x, y) in self.scheduler.due(self.scroll_y) {
-            let id = self.next_id();
-            self.stats.spawned += 1;
-            let def = levels::defaults(self.sector);
-            let path = enemies::default_path(kind);
-            let e =
-                enemies::spawn_with(id, kind, (x, y), Edge::Top, path, def, levels::Ov::NONE, 0);
-            self.enemies.push(e);
-            self.events.push(GameEvent::EnemySpawned {
-                id,
-                kind,
-                x,
-                y,
-                edge: Edge::Top,
-            });
-        }
-        if self.boss.is_none()
-            && self.state == GameState::Playing(PlayPhase::Waves)
-            && self.scroll_y >= self.scheduler.script.boss_trigger
-        {
-            let kind = self.scheduler.script.boss;
-            self.boss = Some(Boss::legacy(kind));
-            self.events.push(GameEvent::BossWarning { boss: kind });
-            self.events.push(GameEvent::BossEngaged { boss: kind });
-            self.set_state(GameState::Playing(PlayPhase::Boss));
-        }
+        self.tick_scheduler();
 
         if !fired_megablast {
             self.tick_shockwave();
@@ -531,6 +508,7 @@ impl Game {
         let mut escaped = Vec::new();
         self.enemies.retain(|e| {
             let gone = (e.entered && !inside(e.x, e.y, ENEMY_CULL_MARGIN))
+                || e.leaving == enemies::Leaving::Retract(0)
                 || (!e.entered && e.age > ENEMY_ENTRY_LIMIT);
             if gone {
                 escaped.push((e.id, e.kind));
@@ -658,6 +636,20 @@ impl Game {
     /// Score, chain, charge and chips for a dead enemy (§5, §6, §7.1).
     pub(crate) fn kill_enemy(&mut self, e: Enemy, cause: KillCause) {
         let st = enemies::stats(e.kind);
+        if e.leaving != enemies::Leaving::No {
+            // Leftovers sent away by a gate are worth nothing (§9.1).
+            self.events.push(GameEvent::EnemyDied {
+                id: e.id,
+                kind: e.kind,
+                x: e.x,
+                y: e.y,
+                credit_value: 0,
+                score: 0,
+                cause,
+                facing: e.facing,
+            });
+            return;
+        }
         self.stats.kills += 1;
         self.chain_add(1);
         let score = self.add_score_mult(st.score);
@@ -714,6 +706,12 @@ impl Game {
         let Some(boss) = &mut self.boss else { return };
         let chain = defeat_chain_ticks(boss.kind);
         boss.defeat_progress = (self.state_ticks as f32 / chain as f32).min(1.0);
+        if boss.kind.is_midboss() {
+            if self.state_ticks >= chain {
+                self.end_midboss();
+            }
+            return;
+        }
         if self.state_ticks >= chain + DEFEAT_LINGER_TICKS && self.pickups.is_empty() {
             self.clear_sector();
         }

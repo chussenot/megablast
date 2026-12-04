@@ -1,9 +1,8 @@
 //! Level data and the kinds shared by the sim, the scripts and the
 //! render/audio contract (GAMEPLAY_DESIGN.md §9.1, §14). No wgpu/winit.
 //!
-//! The legacy v1 two-level script (`LevelScript`) still drives the game
-//! until the §9 wave model lands (§15 step 9); the kinds below are the
-//! frozen contract.
+//! Every field of every group is written out (no defaults): a reader sees
+//! the whole wave, and `tests` check the totals against the spec.
 
 /// The seven regular enemy kinds (§7.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -263,119 +262,621 @@ pub fn defaults(n: u8) -> &'static SectorDefaults {
     }
 }
 
-// ---------------------------------------------------------------------
-// Legacy v1 script (replaced by the §9 wave model in step 9).
-// ---------------------------------------------------------------------
-
-/// How a legacy wave's enemies enter the playfield.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EntryPattern {
-    Line,
-    Column,
-    V,
+/// How a group's members are laid out (§9.1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Formation {
+    Single,
+    /// Explicit offsets along the edge, spawned `stagger_s` apart.
+    At {
+        xs: &'static [f32],
+        stagger_s: f32,
+    },
+    /// Side by side along the edge, centred on the offset.
+    Line {
+        spacing: f32,
+    },
+    /// One behind another, entering through the same point.
+    Column {
+        spacing: f32,
+    },
+    /// A V pointing into the field.
+    V {
+        spacing: f32,
+    },
+    /// The same point, released every `interval_s`.
+    Train {
+        interval_s: f32,
+    },
 }
 
-/// One scripted group of enemies.
-#[derive(Debug, Clone)]
-pub struct LegacyWave {
-    pub enemy: EnemyKind,
+/// One group of a wave (§9.1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Group {
+    pub kind: EnemyKind,
     pub count: u32,
-    pub pattern: EntryPattern,
-    /// Pixels between entries along the pattern.
-    pub spacing: f32,
+    pub edge: Edge,
+    /// x for Top/Bottom, y for Left/Right; ignored by `At`.
+    pub offset: f32,
+    pub formation: Formation,
+    pub path: Path,
+    pub delay_s: f32,
+    /// ⇋: a mirrored copy (600 − offset, or the opposite side).
+    pub mirror: bool,
+    pub ov: Ov,
 }
 
-/// A legacy level: scroll speed, `(trigger_scroll_y, wave)` entries and
-/// the scroll position at which the boss arrives.
-#[derive(Debug, Clone)]
-pub struct LevelScript {
-    pub scroll_speed: f32,
-    pub waves: Vec<(f32, LegacyWave)>,
-    pub boss_trigger: f32,
-    pub boss: BossKind,
+/// A wave: its scroll trigger, pace and groups.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wave {
+    /// Scroll px.
+    pub trigger: f32,
+    pub pace: Pace,
+    pub groups: &'static [Group],
 }
 
-/// Number of legacy levels.
-pub const LEGACY_LEVELS: usize = 2;
+/// A sector's script (§9.1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sector {
+    pub name: &'static str,
+    /// (from_px, px/s) segments.
+    pub scroll: &'static [(f32, f32)],
+    pub defaults: SectorDefaults,
+    pub stock_cost: u32,
+    pub waves: &'static [Wave],
+    pub midboss: Option<(f32, BossKind)>,
+    pub boss: (f32, BossKind),
+}
 
-/// 1-based legacy level lookup; `None` outside the range (never panics).
-pub fn level(n: usize) -> Option<LevelScript> {
+impl Sector {
+    /// Scroll speed at scroll position `y`.
+    pub fn scroll_speed(&self, y: f32) -> f32 {
+        self.scroll
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= y)
+            .map_or(0.0, |(_, v)| *v)
+    }
+}
+
+/// Number of sectors.
+pub const SECTORS: u8 = 3;
+
+/// 1-based sector lookup; `None` outside 1..=3 (never panics).
+pub fn sector(n: u8) -> Option<Sector> {
     match n {
-        1 => Some(level_1()),
-        2 => Some(level_2()),
+        1 => Some(SECTOR_1),
+        2 => Some(SECTOR_2),
+        3 => Some(SECTOR_3),
         _ => None,
     }
 }
 
-fn w(enemy: EnemyKind, count: u32, pattern: EntryPattern, spacing: f32) -> LegacyWave {
-    LegacyWave {
-        enemy,
+// --- Notation helpers: every parameter stays explicit at the call site.
+
+#[allow(clippy::too_many_arguments)]
+const fn g(
+    kind: EnemyKind,
+    count: u32,
+    edge: Edge,
+    offset: f32,
+    formation: Formation,
+    path: Path,
+    delay_s: f32,
+    mirror: bool,
+    ov: Ov,
+) -> Group {
+    Group {
+        kind,
         count,
-        pattern,
-        spacing,
+        edge,
+        offset,
+        formation,
+        path,
+        delay_s,
+        mirror,
+        ov,
     }
 }
 
-fn level_1() -> LevelScript {
-    use EnemyKind::*;
-    use EntryPattern::*;
-    LevelScript {
-        scroll_speed: 40.0,
-        waves: vec![
-            (300.0, w(Mote, 5, Line, 40.0)),
-            (650.0, w(Lancer, 3, V, 60.0)),
-            (1000.0, w(Mote, 6, Line, 45.0)),
-            (1350.0, w(Lancer, 4, V, 55.0)),
-            (1700.0, w(Bastion, 2, Column, 220.0)),
-            (2100.0, w(Mote, 5, Line, 40.0)),
-            (2450.0, w(Bastion, 3, Line, 260.0)),
-            (2800.0, w(Lancer, 5, V, 50.0)),
-        ],
-        boss_trigger: 3200.0,
-        boss: BossKind::Warden,
+const fn w(trigger: f32, pace: Pace, groups: &'static [Group]) -> Wave {
+    Wave {
+        trigger,
+        pace,
+        groups,
     }
 }
 
-fn level_2() -> LevelScript {
-    use EnemyKind::*;
-    use EntryPattern::*;
-    LevelScript {
-        scroll_speed: 40.0,
-        waves: vec![
-            (200.0, w(Loom, 4, V, 70.0)),
-            (420.0, w(Bastion, 4, Column, 100.0)),
-            (650.0, w(Loom, 5, Line, 60.0)),
-            (870.0, w(Bastion, 5, Line, 90.0)),
-            (1090.0, w(Loom, 6, V, 55.0)),
-            (1300.0, w(Bastion, 6, Column, 75.0)),
-            (1520.0, w(Loom, 5, Line, 60.0)),
-            (1730.0, w(Bastion, 7, Line, 70.0)),
-        ],
-        boss_trigger: 2200.0,
-        boss: BossKind::Crucible,
-    }
+use EnemyKind::*;
+use Formation::*;
+
+const N: Ov = Ov::NONE;
+const NO: bool = false;
+const MIR: bool = true;
+const T: Edge = Edge::Top;
+const B: Edge = Edge::Bottom;
+const L: Edge = Edge::Left;
+const R: Edge = Edge::Right;
+const SINGLE: Formation = Formation::Single;
+const fn at(xs: &'static [f32]) -> Formation {
+    At { xs, stagger_s: 0.0 }
 }
+const fn fall(v: f32) -> Path {
+    Path::Fall { v }
+}
+const fn sine(v: f32, amp: f32, w: f32) -> Path {
+    Path::Sine { v, amp, w }
+}
+const fn sweep_r(v: f32) -> Path {
+    Path::Sweep { to: Side::Right, v }
+}
+const fn hook(turn_y: f32) -> Path {
+    Path::Hook { turn_y }
+}
+const fn hold(y: f32, time_s: f32, amp: f32) -> Path {
+    Path::Hold { y, time_s, amp }
+}
+const fn perch(at: f32) -> Path {
+    Path::Perch { at }
+}
+const fn cross(v: f32, amp: f32) -> Path {
+    Path::Cross { v, amp }
+}
+const fn rise(v: f32) -> Path {
+    Path::Rise { v }
+}
+const GROUND: Path = Path::Ground;
+const CURTAIN: Ov = Ov {
+    hp_mul: 2.0,
+    pattern: Some(PatternId::LoomCurtain),
+};
+
+/// Sector 1 — Halo Drift (§9.4).
+pub const SECTOR_1: Sector = Sector {
+    name: "HALO DRIFT",
+    scroll: &[(0.0, 50.0)],
+    defaults: S1_DEFAULTS,
+    stock_cost: 800,
+    midboss: None,
+    boss: (6250.0, BossKind::Warden),
+    waves: &[
+        w(
+            250.0,
+            Pace::Teach,
+            &[g(
+                Mote,
+                5,
+                T,
+                300.0,
+                Line { spacing: 56.0 },
+                fall(90.0),
+                0.0,
+                NO,
+                N,
+            )],
+        ),
+        w(
+            550.0,
+            Pace::Teach,
+            &[g(
+                Mote,
+                6,
+                T,
+                120.0,
+                Train { interval_s: 0.3 },
+                sweep_r(150.0),
+                0.0,
+                MIR,
+                N,
+            )],
+        ),
+        w(
+            900.0,
+            Pace::Teach,
+            &[g(
+                Lancer,
+                2,
+                T,
+                0.0,
+                at(&[150.0, 450.0]),
+                perch(130.0),
+                0.0,
+                NO,
+                N,
+            )],
+        ),
+        w(
+            1250.0,
+            Pace::Teach,
+            &[
+                g(
+                    Mote,
+                    8,
+                    T,
+                    300.0,
+                    V { spacing: 44.0 },
+                    sine(80.0, 40.0, 2.0),
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(Lancer, 1, T, 300.0, SINGLE, perch(110.0), 2.0, NO, N),
+            ],
+        ),
+        w(
+            1600.0,
+            Pace::Teach,
+            &[g(
+                Bastion,
+                2,
+                T,
+                0.0,
+                at(&[150.0, 450.0]),
+                GROUND,
+                0.0,
+                NO,
+                N,
+            )],
+        ),
+        w(
+            2000.0,
+            Pace::Teach,
+            &[g(
+                Loom,
+                2,
+                T,
+                0.0,
+                at(&[180.0, 420.0]),
+                hold(170.0, 8.0, 50.0),
+                0.0,
+                NO,
+                CURTAIN,
+            )],
+        ),
+        w(
+            2350.0,
+            Pace::Pressure,
+            &[
+                g(
+                    Bastion,
+                    3,
+                    T,
+                    0.0,
+                    at(&[100.0, 300.0, 500.0]),
+                    GROUND,
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(
+                    Mote,
+                    6,
+                    T,
+                    300.0,
+                    Line { spacing: 60.0 },
+                    sine(80.0, 40.0, 2.0),
+                    1.0,
+                    NO,
+                    N,
+                ),
+            ],
+        ),
+        w(
+            2700.0,
+            Pace::Pressure,
+            &[
+                g(
+                    Loom,
+                    1,
+                    T,
+                    300.0,
+                    SINGLE,
+                    hold(150.0, 7.0, 80.0),
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(
+                    Lancer,
+                    3,
+                    T,
+                    0.0,
+                    At {
+                        xs: &[100.0, 300.0, 500.0],
+                        stagger_s: 0.5,
+                    },
+                    perch(120.0),
+                    2.5,
+                    NO,
+                    N,
+                ),
+            ],
+        ),
+        w(
+            3050.0,
+            Pace::Rest,
+            &[g(
+                Mote,
+                6,
+                T,
+                150.0,
+                Column { spacing: 36.0 },
+                hook(380.0),
+                0.0,
+                MIR,
+                N,
+            )],
+        ),
+        w(
+            3400.0,
+            Pace::Teach,
+            &[
+                g(
+                    Skiff,
+                    5,
+                    L,
+                    690.0,
+                    Train { interval_s: 0.4 },
+                    cross(170.0, 20.0),
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(
+                    Mote,
+                    6,
+                    T,
+                    300.0,
+                    Line { spacing: 56.0 },
+                    fall(90.0),
+                    1.5,
+                    NO,
+                    N,
+                ),
+            ],
+        ),
+        w(
+            3800.0,
+            Pace::Pressure,
+            &[
+                g(
+                    Loom,
+                    2,
+                    T,
+                    0.0,
+                    at(&[150.0, 450.0]),
+                    hold(160.0, 6.0, 50.0),
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(
+                    Bastion,
+                    2,
+                    T,
+                    300.0,
+                    Column { spacing: 160.0 },
+                    GROUND,
+                    0.0,
+                    NO,
+                    N,
+                ),
+            ],
+        ),
+        w(
+            4200.0,
+            Pace::Teach,
+            &[
+                g(
+                    Riser,
+                    3,
+                    B,
+                    90.0,
+                    Train { interval_s: 0.6 },
+                    rise(150.0),
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(
+                    Riser,
+                    3,
+                    B,
+                    510.0,
+                    Train { interval_s: 0.6 },
+                    rise(150.0),
+                    2.0,
+                    NO,
+                    N,
+                ),
+            ],
+        ),
+        w(
+            4550.0,
+            Pace::Pressure,
+            &[
+                g(Bastion, 2, T, 0.0, at(&[120.0, 480.0]), GROUND, 0.0, NO, N),
+                g(
+                    Skiff,
+                    4,
+                    R,
+                    560.0,
+                    Train { interval_s: 0.4 },
+                    cross(170.0, 20.0),
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(
+                    Lancer,
+                    2,
+                    T,
+                    0.0,
+                    at(&[250.0, 350.0]),
+                    perch(130.0),
+                    3.0,
+                    NO,
+                    N,
+                ),
+            ],
+        ),
+        w(
+            4900.0,
+            Pace::Rest,
+            &[g(
+                Mote,
+                10,
+                T,
+                300.0,
+                V { spacing: 40.0 },
+                sine(80.0, 40.0, 2.0),
+                0.0,
+                NO,
+                N,
+            )],
+        ),
+        w(
+            5200.0,
+            Pace::Peak,
+            &[
+                g(
+                    Bulwark,
+                    1,
+                    T,
+                    300.0,
+                    SINGLE,
+                    hold(150.0, 9.0, 60.0),
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(
+                    Mote,
+                    4,
+                    T,
+                    100.0,
+                    Train { interval_s: 0.3 },
+                    sweep_r(150.0),
+                    1.0,
+                    MIR,
+                    N,
+                ),
+            ],
+        ),
+        w(
+            5750.0,
+            Pace::Peak,
+            &[
+                g(
+                    Loom,
+                    2,
+                    T,
+                    0.0,
+                    at(&[150.0, 450.0]),
+                    hold(180.0, 6.0, 40.0),
+                    0.0,
+                    NO,
+                    N,
+                ),
+                g(Bastion, 2, T, 0.0, at(&[80.0, 520.0]), GROUND, 0.0, NO, N),
+                g(
+                    Riser,
+                    2,
+                    B,
+                    0.0,
+                    at(&[200.0, 400.0]),
+                    rise(150.0),
+                    1.5,
+                    NO,
+                    N,
+                ),
+            ],
+        ),
+        w(
+            6050.0,
+            Pace::Rest,
+            &[g(
+                Mote,
+                6,
+                T,
+                300.0,
+                Line { spacing: 60.0 },
+                fall(90.0),
+                0.0,
+                NO,
+                N,
+            )],
+        ),
+    ],
+};
+
+/// Sector 2 — Foundry Ward (§9.5). Waves arrive with §15 step 11.
+pub const SECTOR_2: Sector = Sector {
+    name: "FOUNDRY WARD",
+    scroll: &[(0.0, 60.0), (5600.0, 90.0), (7800.0, 60.0)],
+    defaults: S2_DEFAULTS,
+    stock_cost: 1200,
+    midboss: Some((3840.0, BossKind::Sentinel)),
+    boss: (8400.0, BossKind::Crucible),
+    waves: &[],
+};
+
+/// Sector 3 — The Core (§9.6). Waves arrive with §15 step 11.
+pub const SECTOR_3: Sector = Sector {
+    name: "THE CORE",
+    scroll: &[(0.0, 70.0), (6000.0, 100.0), (9000.0, 70.0)],
+    defaults: S3_DEFAULTS,
+    stock_cost: 1600,
+    midboss: Some((3900.0, BossKind::SentinelMk2)),
+    boss: (10200.0, BossKind::Megalith),
+    waves: &[],
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::enemies::stats;
 
-    #[test]
-    fn legacy_levels_exist_and_out_of_range_is_none() {
-        assert!(level(1).is_some());
-        assert!(level(2).is_some());
-        assert!(level(0).is_none());
-        assert!(level(3).is_none());
+    /// (enemies, credits, base kill score) of a sector, mirrors included.
+    pub(crate) fn totals(s: &Sector) -> (u32, u32, u32) {
+        let mut out = (0, 0, 0);
+        for g in s.waves.iter().flat_map(|w| w.groups) {
+            let n = g.count * if g.mirror { 2 } else { 1 };
+            let st = stats(g.kind);
+            out.0 += n;
+            out.1 += n * st.credits;
+            out.2 += n * st.score;
+        }
+        out
     }
 
     #[test]
-    fn legacy_triggers_increase_and_end_before_the_boss() {
-        for n in 1..=LEGACY_LEVELS {
-            let s = level(n).unwrap();
+    fn sectors_exist_and_out_of_range_is_none() {
+        for n in 1..=SECTORS {
+            assert!(sector(n).is_some());
+        }
+        assert!(sector(0).is_none());
+        assert!(sector(4).is_none());
+    }
+
+    #[test]
+    fn sector_1_totals_match_the_spec() {
+        assert_eq!(totals(&SECTOR_1), (117, 767, 33_300));
+    }
+
+    #[test]
+    fn triggers_increase_and_every_at_list_matches_its_count() {
+        for n in 1..=SECTORS {
+            let s = sector(n).unwrap();
             for pair in s.waves.windows(2) {
-                assert!(pair[1].0 > pair[0].0);
+                assert!(pair[1].trigger > pair[0].trigger);
             }
-            assert!(s.waves.last().unwrap().0 < s.boss_trigger);
+            assert!(s.waves.iter().all(|w| w.trigger < s.boss.0));
+            for g in s.waves.iter().flat_map(|w| w.groups) {
+                if let Formation::At { xs, .. } = g.formation {
+                    assert_eq!(xs.len() as u32, g.count, "{g:?}");
+                }
+                assert!(g.count > 0 && g.delay_s >= 0.0);
+            }
         }
     }
 }

@@ -93,12 +93,12 @@ impl Game {
     /// Opens sector `n` (or Victory past the last): SectorIntro, with the
     /// arena reset (§9.1).
     pub(crate) fn start_sector(&mut self, n: u8) {
-        let Some(script) = levels::level(n as usize) else {
+        let Some(script) = levels::sector(n) else {
             return self.victory();
         };
         self.sector = n;
         self.sector_name = SECTOR_NAMES[(n as usize - 1).min(SECTOR_NAMES.len() - 1)];
-        self.scroll_speed = script.scroll_speed;
+        self.scroll_speed = script.scroll_speed(0.0);
         self.scheduler = waves::Scheduler::new(script);
         self.reset_arena();
         self.rebuild_drones();
@@ -138,7 +138,7 @@ impl Game {
         if !skip && self.state_ticks < CLEAR_TICKS {
             return;
         }
-        if levels::level(self.sector as usize + 1).is_some() {
+        if levels::sector(self.sector + 1).is_some() {
             self.open_shop();
         } else {
             self.victory();
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(started(&g), vec![9 ^ 2u64.wrapping_mul(RUN_SEED_MIX)]);
 
         // Victory → TITLE → START.
-        g.sector = levels::LEGACY_LEVELS as u8;
+        g.sector = levels::SECTORS;
         g.set_state(GameState::SectorClear);
         idle(&mut g, CLEAR_TICKS + 1);
         assert_eq!(g.state, GameState::Victory);

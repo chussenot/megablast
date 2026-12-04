@@ -41,7 +41,7 @@ use crate::FIXED_DT;
 /// `last_level_matches_level_data` test fails the moment `levels.rs`
 /// grows a level 3 without this being bumped. Only used to skip buying
 /// in the final shop, where leaving means Victory and cash is worthless.
-pub const LAST_LEVEL: usize = crate::levels::LEGACY_LEVELS;
+pub const LAST_LEVEL: usize = crate::levels::SECTORS as usize;
 
 /// The 9 candidate moves as `(dx, dy)` unit steps, standing still first so
 /// it wins exact ties (no jitter when nothing is going on).
@@ -1041,8 +1041,8 @@ mod tests {
 
     #[test]
     fn last_level_matches_level_data() {
-        assert!(crate::levels::level(LAST_LEVEL).is_some());
-        assert!(crate::levels::level(LAST_LEVEL + 1).is_none());
+        assert!(crate::levels::sector(LAST_LEVEL as u8).is_some());
+        assert!(crate::levels::sector(LAST_LEVEL as u8 + 1).is_none());
     }
 
     #[test]

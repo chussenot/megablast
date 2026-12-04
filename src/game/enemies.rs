@@ -182,6 +182,47 @@ pub struct Enemy {
     first_wait: u16,
     /// Age of the last `EnemyDamaged` event.
     pub(crate) last_damaged: Option<u32>,
+    /// Sent away by a boss gate (§9.1): silent and worth nothing.
+    pub(crate) leaving: Leaving,
+}
+
+/// How a leftover leaves when a boss gate closes (§9.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    No,
+    /// A flyer heading up at `FLEE_SPEED`.
+    Flee,
+    /// A Ground enemy fading out; ticks left.
+    Retract(u8),
+}
+
+/// Leftover flyers flee upward at 240 px/s (§9.1).
+pub const FLEE_SPEED: f32 = 240.0;
+/// Leftover Ground enemies fade out over 0.5 s (§9.1).
+pub const RETRACT_TICKS: u8 = 60;
+
+impl Enemy {
+    /// Sends a leftover away when a gate closes.
+    pub(crate) fn leave(&mut self) {
+        self.telegraph = None;
+        self.entered = true;
+        self.leaving = if self.motion.path == Path::Ground {
+            Leaving::Retract(RETRACT_TICKS)
+        } else {
+            Leaving::Flee
+        };
+    }
+}
+
+/// Ticks between a kind's volleys, for the group fire stagger (§7.3
+/// rule 9); 0 for kinds without a repeating attack.
+pub fn fire_interval(kind: EnemyKind, def: &SectorDefaults) -> u16 {
+    match kind {
+        EnemyKind::Loom => ticks(def.loom_interval_s),
+        EnemyKind::Bastion => ticks(def.bastion_interval_s),
+        EnemyKind::Bulwark => BULWARK_RING_TO_AIMED + BULWARK_AIMED_TO_RING,
+        _ => 0,
+    }
 }
 
 /// Where an enemy entering from `edge` at `offset` spawns: just outside,
@@ -315,6 +356,7 @@ pub fn spawn_with(
         fired_once: false,
         first_wait: 0,
         last_damaged: None,
+        leaving: Leaving::No,
     }
 }
 
@@ -465,6 +507,17 @@ pub fn update(enemies: &mut [Enemy], w: &mut World, dt: f32) {
         e.prev_y = e.y;
         e.age += 1;
         e.hit_flash = e.hit_flash.saturating_sub(1);
+        match e.leaving {
+            Leaving::No => {}
+            Leaving::Flee => {
+                e.y -= FLEE_SPEED * dt;
+                continue;
+            }
+            Leaving::Retract(n) => {
+                e.leaving = Leaving::Retract(n.saturating_sub(1));
+                continue;
+            }
+        }
         e.advance_path(w.scroll_dy, dt);
         e.on_screen = fully_on_screen(e.x, e.y, e.radius);
         e.entered |= e.on_screen;

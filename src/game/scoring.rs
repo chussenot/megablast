@@ -262,8 +262,9 @@ mod tests {
             PlayPhase::MidBossGate,
             PlayPhase::BossWarning,
         ] {
-            g.state = GameState::Playing(phase);
-            idle(&mut g, 600);
+            // Gates open onto the WARNING on their own; both freeze.
+            g.set_state(GameState::Playing(phase));
+            idle(&mut g, 200);
             assert_eq!(g.chain.count, 3, "{phase:?}");
             assert!(g.chain.frozen);
         }
