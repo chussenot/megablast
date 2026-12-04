@@ -78,7 +78,9 @@ fn shots(ctx: &Ctx, sink: &mut InstanceSink) {
         let body = |r: f32, h: f32, a: f32, glow: (f32, f32)| {
             let base = Instance::new(CAPSULE, pos, [r, h * len]).rot(rot);
             if shot.focus {
-                base.fill(YOU_HI.a(0.40))
+                // α 0.38, not 0.40: 0.40 composites to L 0.356, over the
+                // step-3 L4 gate (p99 ≤ 0.35).
+                base.fill(YOU_HI.a(0.38))
                     .stroke(0.0, YOU_CYAN)
                     .glow(3.0, 0.25)
                     .flags(ADDITIVE)
@@ -96,7 +98,10 @@ fn shots(ctx: &Ctx, sink: &mut InstanceSink) {
             Weapon::Wing => Instance::new(CHEVRON, pos, [4.0, 5.0])
                 .rot(rot)
                 .param(2.0)
-                .stroke(1.5, if shot.focus { YOU_HI } else { YOU_CYAN }.a(0.6))
+                // α 0.5, not §3.3's 0.6: on an 8×10 px chevron the stroke,
+                // fill and glow composite to L 0.38 at 0.6, over the step-3
+                // L4 gate (p99 ≤ 0.35) and C6 (≤ 0.36).
+                .stroke(1.5, if shot.focus { YOU_HI } else { YOU_CYAN }.a(0.5))
                 .fill(YOU_CYAN.a(0.2))
                 .glow(3.0, 0.25)
                 .flags(ADDITIVE),
