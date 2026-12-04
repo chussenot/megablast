@@ -1,0 +1,150 @@
+score 1
+title Victory
+# 120 bpm: 72 beats (36 s) and a 4 s tail, a one-shot with tail.
+# The motif asks its Lydian question twice (G#), then answers it (G):
+# D-E-A / G-A-D5, in D major, with everything.
+# Dawn 0 | question 8 | question with the band 16 | the answer 32
+# | the answer, tutti 48 | the last chord 64
+tempo 0 120
+length 72
+tail 4
+seed 101
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=-2.7
+
+# --- Dawn (2 bars): glass and pad on D Lydian.
+note 0 16 synth_pad D3 72
+note 0 16 synth_pad A3 68
+note 0 16 synth_pad E4 64
+note 0 16 synth_pad G#4 60
+include ../title/glass_a.inc
+note 0 32 electronic_drone D2 86
+note 0 8 electronic_air 60 70
+
+# --- The question (2 bars): the Lydian motif alone on the lead.
+include ../shared/motif_lead.inc at=8
+include ../title/glass_a.inc at=8 transpose=2
+
+# --- The question, with the band (4 bars): still unresolved.
+include ../title/drums_a.inc at=16
+include ../title/drums_a.inc at=20
+include ../title/drums_a.inc at=24
+include ../title/fill.inc at=28
+include ../title/bass_a.inc at=16
+include ../title/bass_a.inc at=20 transpose=2
+include ../title/bass_a.inc at=24
+include ../title/bass_a.inc at=28 transpose=2
+include ../title/seq_a.inc at=16
+include ../title/seq_a.inc at=20 transpose=2
+include ../title/seq_a.inc at=24
+include ../title/seq_a.inc at=28 transpose=2
+include ../shared/motif_trumpets.inc at=16
+include ../shared/harm_horns.inc at=16
+include ../shared/motif_trumpets.inc at=24
+include ../shared/harm_horns.inc at=24
+note 16 8 strings_low D3 80
+note 16 8 strings_mid A3 76
+note 24 8 strings_low E3 82
+note 24 8 strings_mid G#3 78
+note 30 2 timpani_roll A2 90
+
+# --- The answer (4 bars): G natural. D major arrives.
+include ../title/drums_b.inc at=32
+include ../title/drums_b.inc at=36
+include ../title/drums_b.inc at=40
+include ../title/fill.inc at=44
+include resolved_trumpets.inc at=32
+include resolved_harm.inc at=32
+include resolved_lead.inc at=32
+include resolved_trumpets.inc at=40
+include resolved_harm.inc at=40
+include resolved_high.inc at=40 transpose=12
+note 32 2.5 strings_low D3 88
+note 32 2.5 strings_mid F#3 84
+note 34.5 1.5 strings_low C3 86
+note 34.5 1.5 strings_mid E3 82
+note 36 4 strings_low D3 90
+note 36 4 strings_mid F#3 86
+note 36 4 strings_high A4 82
+note 40 2.5 strings_low B2 88
+note 40 2.5 strings_mid D3 84
+note 42.5 1.5 strings_low A2 88
+note 42.5 1.5 strings_mid E3 84
+note 44 4 strings_low G2 90
+note 44 4 strings_mid D3 86
+note 46 2 strings_low A2 92
+note 46 2 strings_mid C#3 88
+note 32 1 timpani D2 118
+note 40 1 timpani B1 108
+note 44 1 timpani G2 110
+note 46 2 timpani_roll A2 100
+include ../title/bass_a.inc at=32
+include ../title/bass_a.inc at=36
+include ../title/bass_a.inc at=40 transpose=-3
+include ../title/bass_a.inc at=44 transpose=5
+note 32 16 synth_pad D3 70
+note 32 16 synth_pad F#3 66
+note 32 16 synth_pad A3 64
+
+# --- The answer, tutti (4 bars): D G Em A | D G/B A D.
+include ../title/drums_b.inc at=48
+include ../title/drums_b.inc at=52
+include ../title/drums_b.inc at=56
+include ../title/fill.inc at=60
+include resolved_trumpets.inc at=48
+include resolved_harm.inc at=48
+include resolved_lead.inc at=48 transpose=12
+include resolved_high.inc at=48
+include resolved_trumpets.inc at=56
+include resolved_harm.inc at=56
+include resolved_lead.inc at=56 transpose=12
+include resolved_high.inc at=56
+note 48 2 strings_low D3 92
+note 50 2 strings_low G2 92
+note 52 2 strings_low E3 92
+note 54 2 strings_low A2 92
+note 56 2 strings_low D3 94
+note 58 2 strings_low B2 94
+note 60 2 strings_low A2 96
+note 62 2 strings_low D3 96
+note 48 16 brass_low D2 96
+note 48 1 timpani D2 120
+note 52 1 timpani E2 112
+note 56 1 timpani D2 120
+note 60 1 timpani A2 116
+note 62 2 timpani_roll D2 104
+include ../title/glass_a.inc at=48
+include ../title/glass_a.inc at=56
+include ../title/bass_a.inc at=48
+include ../title/bass_a.inc at=52 transpose=2
+include ../title/bass_a.inc at=56
+include ../title/bass_a.inc at=60 transpose=-5
+
+# --- The last chord (2 bars and the tail): D major, everything, held.
+note 64 0.4 kit_kick A1 126
+note 64 0.1 kit_kick_top A3 112
+note 64 3 timpani D2 124
+note 66 6 timpani_roll D2 96
+ramp timpani_roll.gain 66 72 0 -18
+note 64 8 brass_low D2 108
+note 64 8 brass_trombones A3 106
+note 64 8 brass_horns F#4 110
+note 64 8 brass_trumpets A4 110
+note 64 8 brass_trumpets D5 112
+note 64 8 strings_bass D2 100
+note 64 8 strings_low D3 100
+note 64 8 strings_mid A3 96
+note 64 8 strings_high F#4 94
+note 64 8 strings_high D5 94
+note 64 8 synth_pad D3 84
+note 64 8 synth_pad F#3 80
+note 64 8 synth_pad A3 78
+note 64 8 synth_pad D4 76
+note 64 8 synth_bass D2 116
+note 64 0.4 synth_glass D6 100
+note 64.5 0.4 synth_glass F#6 96
+note 65 0.4 synth_glass A6 98
+note 65.5 3 synth_glass D7 104
+ramp master.gain 68 72 0 -10 smooth

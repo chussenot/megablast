@@ -1,0 +1,41 @@
+score 1
+title Game over
+# 60 bpm: 8 beats (8 s) and a 2.5 s tail, a one-shot. The motif's notes
+# in slow retrograde, A-G#-E-D, descending over a Bb chord that does not
+# resolve (D is only its third), then a soft, open close on D and A.
+tempo 0 60
+length 8
+tail 2.5
+seed 91
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=1.4
+
+note 0   1.4 band_piano A4 92
+note 0   1.4 band_piano_tine A5 70
+note 1.5 1.4 band_piano G#4 86
+note 3   1.4 band_piano E4 82
+note 4.5 3.5 band_piano D4 78
+note 0   1.5 strings_high A4 74
+note 1.5 1.5 strings_high G#4 72
+note 3   1.5 strings_high E4 70
+note 4.5 3.5 strings_high D4 68
+note 0 4.5 strings_low Bb2 80
+note 0 4.5 strings_mid F3 74
+note 0 4.5 synth_pad Bb2 70
+note 0 4.5 synth_pad D3 66
+note 0 4.5 synth_pad F3 64
+note 3 1.5 strings_low C3 76
+note 0 1.5 timpani Bb1 80
+note 0 4.5 brass_horns F3 70
+note 3 1.5 brass_horns E3 66
+# The close: D and A, open, neither major nor minor; the drone breathes out.
+note 4.5 3.5 strings_low D3 70
+note 4.5 3.5 strings_mid A3 64
+note 4.5 3.5 synth_pad D3 64
+note 4.5 3.5 synth_pad A3 60
+note 4.5 3.5 synth_pad E4 56
+note 0 8 electronic_drone D2 86
+note 5 3 electronic_air 60 70
+ramp master.gain 5 8 0 -9 smooth

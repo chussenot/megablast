@@ -21,10 +21,13 @@ LOOPS = {"title", "sector1", "sector2", "sector3", "boss", "shop"}
 # Target lengths in seconds (MUSIC_PRODUCTION.md §1.3).
 LENGTHS = {
     "title": (75, 90), "sector1": (120, 150), "sector2": (120, 150),
-    "sector3": (120, 150), "boss": (80, 105), "warning": (3, 4.6),
-    "clear": (5, 8.6), "shop": (60, 80), "gameover": (7, 10.6),
-    "victory": (30, 45.6),
-}  # one-shot upper bounds include up to 0.6 s of reverb tail beyond the form
+    "sector3": (120, 150), "boss": (80, 105), "warning": (3, 4),
+    "clear": (5, 8), "shop": (60, 80), "gameover": (7, 10),
+    "victory": (30, 45),
+}
+# A one-shot is judged on its audible length (to -40 dB under its peak),
+# allowing this much reverb decay past the form.
+DECAY = 1.5
 BANDS = [(20, 250), (250, 1000), (1000, 3000), (3000, 10000), (10000, 24000)]
 TP_MAX = -1.0
 PROFILE = "--profile" in sys.argv
@@ -117,6 +120,10 @@ def main(paths):
             notes.append(f"{clips} clipped")
         if kind == "music" and name in LENGTHS:
             lo, hi = LENGTHS[name]
+            if name not in LOOPS:
+                env = np.abs(x).max(axis=1)
+                length = (np.nonzero(env > env.max() * 0.01)[0][-1] + 1) / rate
+                hi += DECAY
             if not lo <= length <= hi:
                 notes.append(f"length outside {lo}-{hi} s")
         b = bands(x, rate)
