@@ -117,6 +117,9 @@ pub const NAMES: &[&str] = &[
     "hud_states_1",
     "hud_states_2",
     "hud_states_3",
+    "sector_1",
+    "sector_2",
+    "sector_3",
     "letterbox_1000x700",
     "hidpi_1200x1600",
     "min_450x600",
@@ -152,6 +155,9 @@ pub fn build(name: &str) -> Option<BuiltScene> {
         "hud_states_1" => hud_states(1),
         "hud_states_2" => hud_states(2),
         "hud_states_3" => hud_states(3),
+        "sector_1" => sector(1),
+        "sector_2" => sector(2),
+        "sector_3" => sector(3),
         "letterbox_1000x700" => sized(hud_states(2), [1000, 700]),
         "hidpi_1200x1600" => sized(hud_states(2), [1200, 1600]),
         "min_450x600" => sized(hud_states(2), [450, 600]),
@@ -723,6 +729,18 @@ fn gallery() -> BuiltScene {
         );
     }
     b
+}
+
+/// A sector's background (§8 step 9) behind the ship and the HUD, well
+/// into the sector so every layer has scrolled.
+fn sector(n: u8) -> BuiltScene {
+    let mut s = base(7_200);
+    s.sector = n;
+    s.sector_name = ["HALO DRIFT", "FOUNDRY WARD", "THE CORE"][n as usize - 1].into();
+    s.scroll_speed = 60.0;
+    s.bg_scroll_y = 3_456.0;
+    s.scroll_y = s.bg_scroll_y;
+    BuiltScene::new(s)
 }
 
 fn sized(mut b: BuiltScene, size: [u32; 2]) -> BuiltScene {

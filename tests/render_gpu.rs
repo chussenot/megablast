@@ -400,7 +400,12 @@ fn step5_roster_sizes_and_tier_colours() {
     use megablast::render::scene::EnemyKind;
     let Some(mut r) = renderer() else { return };
     let b = scenes::build("roster").unwrap();
-    let img = render(&mut r, &b, [600, 800]);
+    // Background stars would widen the ink boxes: draw the roster alone.
+    let mut data = b.frame();
+    for i in data.range(Layer::L0, Layer::L2) {
+        data.instances[i as usize].center = [-1.0e4, -1.0e4];
+    }
+    let img = render_data(&mut r, &data, [600, 800]);
     for (row, kind) in scenes::ROSTER.into_iter().enumerate() {
         let [cx, cy] = scenes::roster_pos(row, 0);
         let (x0, y0) = (cx as u32 - 50, cy as u32 - 40);
@@ -462,4 +467,105 @@ fn step10_resize_storm() {
         assert_eq!(img.px.len() as u32, size[0] * size[1] * 4);
     }
     r.resize(winit::dpi::PhysicalSize::new(0, 0));
+}
+
+// ---------------------------------------------------------------- step 9
+
+/// Keeps only the background layers L0-L2 (entities, FX, HUD and text
+/// masked).
+fn only_background(mut data: FrameData) -> FrameData {
+    let keep = data.range(Layer::L0, Layer::L2);
+    for (i, inst) in data.instances.iter_mut().enumerate() {
+        if !keep.contains(&(i as u32)) {
+            inst.center = [-1.0e4, -1.0e4];
+        }
+    }
+    data.texts.clear();
+    data
+}
+
+/// Connected pixel groups (8-neighbour) whose luminance is above `limit`,
+/// as bounding boxes `[w, h]`.
+fn bright_blobs(img: &Image, limit: f32) -> Vec<[u32; 2]> {
+    let (w, h) = (img.w as usize, img.h as usize);
+    let hot: Vec<bool> = (0..w * h)
+        .map(|i| lum(linear(img.at((i % w) as u32, (i / w) as u32))) > limit)
+        .collect();
+    let mut seen = vec![false; w * h];
+    let mut blobs = Vec::new();
+    for start in 0..w * h {
+        if !hot[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut stack = vec![start];
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % w, i / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            for (dx, dy) in [
+                (-1i32, -1i32),
+                (0, -1),
+                (1, -1),
+                (-1, 0),
+                (1, 0),
+                (-1, 1),
+                (0, 1),
+                (1, 1),
+            ] {
+                let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                    continue;
+                }
+                let j = ny as usize * w + nx as usize;
+                if hot[j] && !seen[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        blobs.push([(x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32]);
+    }
+    blobs
+}
+
+/// §8 step 9: with entities masked, no pixel above L 0.045 except star
+/// blobs of at most 2 px. A 2 px disc off the pixel grid touches 3 pixels
+/// across, so a blob may span 3 px (near streaks: 3 × 5 at 60 px/s);
+/// anything structural above the cap would be far longer. Stars peak at
+/// L ≤ 0.32.
+#[test]
+fn step9_background_stays_under_the_luminance_cap() {
+    let Some(mut r) = renderer() else { return };
+    for name in ["sector_1", "sector_2", "sector_3", "title"] {
+        let b = scenes::build(name).unwrap();
+        let img = render_data(&mut r, &only_background(b.frame()), [600, 800]);
+        for [w, h] in bright_blobs(&img, 0.045) {
+            assert!(
+                w.min(h) <= 3 && w.max(h) <= 5,
+                "{name}: a {w}x{h} px group above L 0.045"
+            );
+        }
+        let max = (0..800)
+            .flat_map(|y| (0..600).map(move |x| (x, y)))
+            .map(|(x, y)| lum(linear(img.at(x, y))))
+            .fold(0.0f32, f32::max);
+        assert!(max <= 0.32, "{name}: star peak L {max}");
+    }
+}
+
+/// §8 step 9: runs are identical (same scene, same pixels).
+#[test]
+fn step9_background_runs_are_identical() {
+    let Some(mut r) = renderer() else { return };
+    for name in ["sector_1", "sector_2", "sector_3"] {
+        let b = scenes::build(name).unwrap();
+        let a = render_data(&mut r, &only_background(b.frame()), [600, 800]);
+        let c = render_data(
+            &mut r,
+            &only_background(scenes::build(name).unwrap().frame()),
+            [600, 800],
+        );
+        assert!(a.px == c.px, "{name}: two runs differ");
+    }
 }

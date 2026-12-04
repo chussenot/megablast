@@ -62,7 +62,7 @@ audio/flow-only events (`FiringChanged`, `EnemySpawned`, `EnemyFired`,
 | `shapes.rs` | `Instance`, the 15 shape ids, `quad_bounds`, `ring`, outlines |
 | `shader.wgsl` | Exact SDFs, stroke/fill/glow, bullet and reticle composites |
 | `layers.rs` | `Layer` order and budgets (5,242 instances), `InstanceSink` |
-| `background.rs` | Clear colour; backgrounds (step 9, not built yet) |
+| `background.rs` | Clear colour; B1 signature, B2 stars, B3 megastructure, B4 grid (§5) |
 | `entities.rs` | Ship family, shots, enemies, telegraphs, pickups, bullets, reticle |
 | `boss.rs` | Boss part roles (core, emitter, destroyed) |
 | `fx.rs` | Age-based FX, `limit_flashes`, `shake_offset`/`apply_shake` |
@@ -76,11 +76,40 @@ audio/flow-only events (`FiringChanged`, `EnemySpawned`, `EnemyFired`,
 Fonts are `assets/fonts/*.ttf` (OFL 1.1, licences beside them), loaded with
 `include_bytes!` into an empty font database: no system fonts.
 
+## Backgrounds (§5, step 9)
+
+`Bg { sector, scroll, time, streak }` is the whole input: `scroll` is
+`bg_scroll_y` interpolated between ticks, `time` is world time (frozen by
+pause), `streak` the near-star half-length `0.5 + scroll_speed·0.012`
+times the closed-form speed multiplier (4× over 0.3 s in SectorIntro,
+Victory and after `MegablastFired`). Periodic parts (rails, braces,
+grates, honeycomb, grid) come straight from `scroll · parallax`; random
+parts (stars, the Halo's passing ring arcs) per 800 px chunk from
+`hash(sector, layer, chunk)`, stratified in y so a screen holds a steady
+count. Signature elements wrap far off screen, so they never pop.
+
+| Layer | Halo Drift | Foundry Ward | The Core |
+|---|---|---|---|
+| L0 B1 (0.03) | r 900 crest, 64-segment ring, 0.01 rad/s | r 240 ring + 6 hatches | r 120/180/240 rings + 6 counter-rotating arcs |
+| L1 B2 (0.12 / 0.25) | 90 points + 140 streaks | 40 + 60, 40 rising embers | 70 + 100, 40 dust motes |
+| L2 B3 (0.55) | rails 36/564, braces /160, r 700 arcs | H-beam rails 60/540, braces /128, grate pairs /256 | rails 48/552, honeycomb beside the rails, 4 static spokes |
+| L2 B4 (1.0) | grid 64 × 96 | same | same |
+
+The title draws Halo Drift drifting 30 px/s on the UI clock; the Shop
+draws none. Budgets: L0 ≤ 32 (Core iris rings use a third of
+`ring_segments`, the sun half), L1 ≤ 320, L2 background ≤ 300 of 384.
+Acceptance: `background::tests` measure each layer's parallax from the
+instances (every element found moved by `parallax · Δ`); the GPU test
+masks everything above L2 and finds no pixel group above L 0.045 wider
+than a star (3 px with AA, near streaks 3 × 5) and no star above
+L 0.32; two runs are pixel-identical.
+
 ## Scenes and snapshots
 
 Scenes are listed in `scenes::NAMES` (gallery, showcase,
 boss_overload_focus, focus_graze, stress, roster, megablast_05/20/50,
 fx_mix(_reduced), hud_states_1-3, boss_<kind>_p<n>, boss_defeat_*,
+sector_1-3,
 every screen, wipe_mid and the window
 sizes). Render them with the real renderer:
 
@@ -106,4 +135,5 @@ protan/deutan/tritan simulations (Machado 2009) of `showcase` and
 - GPU (`tests/render_gpu.rs`, skipped without an adapter): token swatches,
   white bullet centres, reticle disc (also during the blink), masked L4/L5
   luminance, colour-blind bullet signature, letterbox/HiDPI against the
-  scaled capture, roster sizes and tier hues.
+  scaled capture, roster sizes and tier hues (background masked), the
+  step-9 background luminance cap and run identity, the resize storm.
