@@ -1,0 +1,10 @@
+score 1
+title shop item sold (SFX)
+tempo 0 60
+length 0.3
+tail 0.3
+seed 1
+include sfx.inc
+master gain=-0.5
+note 0 0.06 fx_bell E7 100
+note 0.07 0.2 fx_bell B6 96

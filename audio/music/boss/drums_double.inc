@@ -1,0 +1,21 @@
+# Overload: double-time 4/4, kick on every beat, snare on every off.
+note 0   0.3 kit_kick A1 124
+note 1   0.3 kit_kick A1 116
+note 2   0.3 kit_kick A1 120
+note 3   0.3 kit_kick A1 116
+note 0.5 0.2 kit_snare G3 106
+note 0.5 0.2 kit_snare_wires 60 100
+note 1.5 0.2 kit_snare G3 110
+note 1.5 0.2 kit_snare_wires 60 104
+note 2.5 0.2 kit_snare G3 106
+note 2.5 0.2 kit_snare_wires 60 100
+note 3.5 0.2 kit_snare G3 114
+note 3.5 0.2 kit_snare_wires 60 108
+note 0   0.1 kit_hat 60 96
+note 0.25 0.1 kit_hat 60 64
+note 1   0.1 kit_hat 60 92
+note 1.25 0.1 kit_hat 60 64
+note 2   0.1 kit_hat 60 96
+note 2.25 0.1 kit_hat 60 64
+note 3   0.1 kit_hat 60 92
+note 3.25 0.1 kit_hat 60 64

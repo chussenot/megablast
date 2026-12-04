@@ -26,10 +26,11 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
+use megablast::audio::Audio;
 use megablast::events;
 use megablast::game::{Game, Input};
 use megablast::playtest::{Autopilot, Skill};
-use megablast::render::{RenderState, Renderer, CLEAR_COLOR};
+use megablast::render::{RenderState, Renderer};
 use megablast::{FIXED_DT, TICKS_PER_SECOND};
 
 const LOGICAL_WIDTH: u32 = 600;
@@ -185,6 +186,8 @@ struct App {
     frame_period: Option<Duration>,
     next_frame: Instant,
     stats: Stats,
+    /// Soundtrack and effects (docs/AUDIO.md); silent for autoplay runs.
+    audio: Audio,
 }
 
 impl App {
@@ -220,6 +223,7 @@ impl App {
                 frames: 0,
                 ticks: 0,
             },
+            audio: Audio::open(options.autoplay.is_none()),
         }
     }
 
@@ -256,6 +260,8 @@ impl ApplicationHandler for App {
         let attributes = Window::default_attributes()
             .with_title("megablast")
             .with_inner_size(LogicalSize::new(LOGICAL_WIDTH, LOGICAL_HEIGHT))
+            // ART_DIRECTION §7.7: scale 0.75 keeps LABEL text >= 8.25 px.
+            .with_min_inner_size(LogicalSize::new(450.0, 600.0))
             .with_resizable(true);
         // No display / no usable GPU: report and quit instead of panicking.
         let started = event_loop
@@ -315,14 +321,11 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 self.stats.frames += 1;
                 if let Some(renderer) = &mut self.renderer {
-                    let frame_events: Vec<_> =
-                        self.frame_events.iter().map(|(_, e)| e.clone()).collect();
                     renderer.render(
-                        CLEAR_COLOR,
                         &self.render_prev,
                         &self.game,
                         self.render_alpha,
-                        &frame_events,
+                        &self.frame_events,
                     );
                 }
                 self.frame_events.clear();
@@ -375,6 +378,7 @@ impl ApplicationHandler for App {
             let stamp = self.game.world_ticks;
             let mut quit = false;
             let mut persist = false;
+            let first = self.frame_events.len();
             for e in self.game.events.drain(..) {
                 use events::GameEvent::*;
                 quit |= matches!(e, QuitRequested);
@@ -384,6 +388,7 @@ impl ApplicationHandler for App {
                 );
                 self.frame_events.push((stamp, e));
             }
+            self.audio.update(&self.game, &self.frame_events[first..]);
             if persist {
                 self.persist();
             }

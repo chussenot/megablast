@@ -1,0 +1,235 @@
+score 1
+title Foundry Ward (sector 2)
+# G Mixolydian, 126 bpm, mostly 5/4 (3+3+2+2), 266 beats (2:07), a loop.
+# The alternative arrangement: band bass, clavinet, pizzicato, trombones
+# and metal instead of sequence and pad; the motif in diminution,
+# inversion and low brass, whole only at the 4/4 climax.
+# Intro 0 | A1 20 | A2 60 | 7/8 100 | breakdown 128 | build 158
+# | climax 174 | A3 206 | turn 246
+tempo 0 126
+length 266
+loop on
+seed 31
+include ../shared/desk.inc
+include ../shared/synths.inc
+include ../shared/orchestra.inc
+master gain=1.8
+# The drum machine sits 1.5 dB under its default: its hats made inter-sample overs.
+ramp drums.gain 0 0.01 -4 -4
+ramp drums.gain 14.5 15 -4 -1.5
+
+# --- Intro (4 bars of 5/4): the foundry starts, one machine at a time.
+include clav.inc
+include clav.inc at=5
+include clav.inc at=10 transpose=-2
+include clav.inc at=15
+include drums.inc at=10
+include fill.inc at=15
+note 0 0.4 kit_kick A1 118
+note 1.5 0.4 kit_kick A1 108
+note 3 0.4 kit_kick A1 112
+note 5 0.4 kit_kick A1 118
+note 6.5 0.4 kit_kick A1 108
+note 8 0.4 kit_kick A1 112
+note 0 20 electronic_drone G1 90
+note 0.75 0.05 electronic_metal 60 90
+note 2.25 0.05 electronic_metal 60 84
+note 3.75 0.05 electronic_metal 60 90
+note 5.75 0.05 electronic_metal 60 90
+note 7.25 0.05 electronic_metal 60 84
+note 8.75 0.05 electronic_metal 60 90
+include call_dim.inc at=8
+
+# --- A1 (8 bars): the riff; the call in diminution on the clav.
+include groove.inc at=20
+include pad_8.inc at=20
+include call_dim.inc at=23
+include call_dim.inc at=33
+include call_dim.inc at=43 transpose=5
+include call_dim.inc at=53 transpose=-2
+
+# --- A2 (8 bars): pizzicato and the low brass: the call on trombones
+# lands across the bar line, the horns answer.
+include groove.inc at=60
+include pizz_8.inc at=60
+include strings_8.inc at=60
+include call_low.inc at=64
+include answer_low.inc at=67.5
+include call_low.inc at=74 transpose=-2
+include answer_low.inc at=77.5 transpose=-2
+include call_low.inc at=84 transpose=5
+include answer_low.inc at=87.5
+include call_low.inc at=94 transpose=-2
+note 60 0.3 brass_trombones_stac G2 110
+note 60 0.3 brass_low_stac G1 110
+note 80 0.3 brass_trombones_stac C3 110
+note 80 0.3 brass_low_stac C2 110
+
+# --- 7/8 (8 bars, 2+2+3): to the flat side, F and C; the call inverted.
+include drums_78.inc at=100
+include drums_78.inc at=103.5
+include drums_78.inc at=107
+include drums_78.inc at=110.5
+include drums_78.inc at=114
+include drums_78.inc at=117.5
+include drums_78.inc at=121
+include drums_78.inc at=124.5
+include bass_78.inc at=100 transpose=-2
+include bass_78.inc at=103.5 transpose=-2
+include bass_78.inc at=107 transpose=5
+include bass_78.inc at=110.5 transpose=5
+include bass_78.inc at=114 transpose=-2
+include bass_78.inc at=117.5 transpose=-2
+include bass_78.inc at=121 transpose=-5
+include bass_78.inc at=124.5 transpose=-5
+include call_inv.inc at=100
+include call_inv.inc at=107 transpose=-2
+include call_inv.inc at=114 transpose=2
+include call_inv.inc at=121 transpose=4
+note 100 7 strings_low F3 80
+note 100 7 strings_mid A3 76
+note 100 7 strings_high C5 72
+note 107 7 strings_low E3 80
+note 107 7 strings_mid G3 76
+note 107 7 strings_high C5 72
+note 114 7 strings_low F3 82
+note 114 7 strings_mid A3 78
+note 114 7 strings_high D5 74
+note 121 7 strings_low F#3 84
+note 121 7 strings_mid A3 80
+note 121 7 strings_high D5 78
+note 100 0.3 brass_trombones_stac F3 104
+note 101 0.3 brass_trombones_stac F3 92
+note 107 0.3 brass_trombones_stac C3 104
+note 108 0.3 brass_trombones_stac C3 92
+note 114 0.3 brass_trombones_stac F3 104
+note 115 0.3 brass_trombones_stac F3 92
+note 121 0.3 brass_trombones_stac D3 106
+note 122 0.3 brass_trombones_stac D3 96
+note 124.5 0.3 brass_trombones_stac D3 108
+note 125.5 0.3 brass_trombones_stac D3 100
+
+# --- Breakdown (6 bars of 5/4): the machines idle; the call stretched
+# over a drone, metal ticking like cooling steel.
+note 128 30 electronic_drone G1 96
+note 128 15 synth_pad G3 72
+note 128 15 synth_pad D4 68
+note 128 15 synth_pad F4 64
+note 143 15 synth_pad F3 72
+note 143 15 synth_pad C4 68
+note 143 15 synth_pad A4 64
+note 128 2  synth_lead G4 96
+note 130 2  synth_lead A4 92
+note 132 6  synth_lead D5 104
+note 140 1  synth_lead C#5 92
+note 141 1  synth_lead D5 96
+note 142 6  synth_lead A4 100
+note 148 2  synth_lead F4 92
+note 150 2  synth_lead G4 96
+note 152 6  synth_lead C5 104
+include clav.inc at=143
+include clav.inc at=148 transpose=-2
+include clav.inc at=153
+ramp band_clav.cutoff 143 158 -1.5 0
+note 128.75 0.05 electronic_metal 60 80
+note 131.25 0.05 electronic_metal 60 70
+note 133.75 0.05 electronic_metal 60 84
+note 136.25 0.05 electronic_metal 60 70
+note 138.75 0.05 electronic_metal 60 86
+note 141.25 0.05 electronic_metal 60 72
+note 143.75 0.05 electronic_metal 60 88
+note 146.25 0.05 electronic_metal 60 74
+note 148.75 0.05 electronic_metal 60 90
+note 151.25 0.05 electronic_metal 60 76
+note 153.75 0.05 electronic_metal 60 92
+note 156.25 0.05 electronic_metal 60 80
+note 128 1 timpani G2 96
+note 143 1 timpani F2 96
+note 153 5 timpani_roll D2 80
+ramp timpani_roll.gain 153 158 -14 0
+
+# --- Build (4 bars of 4/4): straight time arrives; a D pedal, the roll.
+include bass_44.inc at=158 transpose=-5
+include bass_44.inc at=162 transpose=-5
+include bass_44.inc at=166 transpose=-5
+include bass_44.inc at=170 transpose=-5
+include ../shared/roll.inc at=158
+note 158 16 strings_low_trem D3 80
+note 158 16 strings_mid_trem A3 76
+note 158 16 strings_high_trem F#4 74
+ramp strings_low_trem.gain 158 174 -10 0
+ramp strings_mid_trem.gain 158 174 -10 0
+ramp strings_high_trem.gain 158 174 -10 0
+note 166 8 electronic_air 60 96
+ramp electronic_air.cutoff 166 174 -1.5 1.5
+note 158 0.4 kit_kick A1 120
+note 160 0.4 kit_kick A1 110
+note 162 0.4 kit_kick A1 120
+note 164 0.4 kit_kick A1 110
+note 166 0.4 kit_kick A1 120
+note 167 0.4 kit_kick A1 110
+note 168 0.4 kit_kick A1 120
+note 169 0.4 kit_kick A1 110
+note 170 0.4 kit_kick A1 120
+note 171 0.4 kit_kick A1 110
+note 172 0.4 kit_kick A1 120
+note 173 0.4 kit_kick A1 116
+
+# --- Climax (8 bars of 4/4): the full statement in G, lead and horns.
+include ../shared/motif_lead.inc at=174 transpose=5
+include ../shared/harm_horns.inc at=174 transpose=-7
+include ../shared/motif_lead.inc at=182 transpose=5
+include ../shared/harm_horns.inc at=182 transpose=-7
+include ../shared/motif_lead.inc at=190 transpose=5
+include ../shared/harm_horns.inc at=190 transpose=-7
+include ../shared/motif_lead.inc at=198 transpose=5
+include ../shared/harm_horns.inc at=198 transpose=-7
+include ../shared/statement_chords.inc at=174 transpose=-7
+include drums_44.inc at=174
+include drums_44.inc at=178
+include drums_44.inc at=182
+include drums_44.inc at=186
+include drums_44.inc at=190
+include drums_44.inc at=194
+include drums_44.inc at=198
+include drums_44.inc at=202
+include bass_44.inc at=174
+include bass_44.inc at=178 transpose=2
+include bass_44.inc at=182 transpose=-3
+include bass_44.inc at=186 transpose=2
+include bass_44.inc at=190
+include bass_44.inc at=194 transpose=2
+include bass_44.inc at=198 transpose=4
+include bass_44.inc at=202 transpose=2
+note 174 0.3 brass_trombones_stac G2 112
+note 190 0.3 brass_trombones_stac G2 112
+note 174 1 timpani G2 112
+note 182 1 timpani E2 104
+note 190 1 timpani G2 112
+note 198 1 timpani B1 108
+
+# --- A3 (8 bars of 5/4): the riff with everything; the inversion answers the call.
+include groove.inc at=206
+include pizz_8.inc at=206
+include strings_8.inc at=206
+include call_dim.inc at=209
+include call_inv.inc at=216
+include call_low.inc at=224
+include answer_low.inc at=227.5
+include call_inv.inc at=236 transpose=-2
+include pad_8.inc at=206
+
+# --- Turn (4 bars of 5/4): the foundry winds down to the intro's clav.
+include clav.inc at=246
+include clav.inc at=251
+include clav.inc at=256 transpose=-2
+include clav.inc at=261
+include bass.inc at=246
+include bass.inc at=251
+include bass.inc at=256 transpose=-2
+include bass.inc at=261
+include drums.inc at=246
+include drums.inc at=251
+include drums.inc at=256
+include fill.inc at=261
+note 246 20 electronic_drone G1 80

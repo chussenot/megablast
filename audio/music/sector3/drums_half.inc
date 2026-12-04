@@ -1,0 +1,21 @@
+# Half time for the breakdown: kick and one clap, the shaker's sixteenths.
+note 0    0.4 kit_kick A1 120
+note 1.5  0.4 kit_kick A1 100
+note 2    0.4 kit_clap 60 110
+note 2    0.3 kit_snare G3 100
+note 0 0.1 kit_shaker 60 90
+note 0.25 0.1 kit_shaker 60 56
+note 0.50 0.1 kit_shaker 60 74
+note 0.75 0.1 kit_shaker 60 56
+note 1.00 0.1 kit_shaker 60 90
+note 1.25 0.1 kit_shaker 60 56
+note 1.50 0.1 kit_shaker 60 74
+note 1.75 0.1 kit_shaker 60 56
+note 2.00 0.1 kit_shaker 60 90
+note 2.25 0.1 kit_shaker 60 56
+note 2.50 0.1 kit_shaker 60 74
+note 2.75 0.1 kit_shaker 60 56
+note 3.00 0.1 kit_shaker 60 90
+note 3.25 0.1 kit_shaker 60 56
+note 3.50 0.1 kit_shaker 60 74
+note 3.75 0.1 kit_shaker 60 56

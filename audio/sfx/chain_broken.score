@@ -1,0 +1,12 @@
+score 1
+title chain broken (SFX)
+tempo 0 60
+length 0.4
+tail 0.15
+seed 1
+include sfx.inc
+master gain=0
+note 0 0.12 fx_tone E5 96
+note 0.14 0.2 fx_tone Bb4 92
+note 0 0.35 fx_sweep E4 70
+ramp fx_sweep.pitch 0 0.35 0 -700

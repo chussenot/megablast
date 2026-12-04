@@ -1,0 +1,10 @@
+score 1
+title boss damaged (SFX)
+tempo 0 60
+length 0.06
+tail 0.05
+seed 1
+include sfx.inc
+master gain=7.1
+note 0 0.04 electronic_metal 60 110
+note 0 0.05 fx_blip D4 80

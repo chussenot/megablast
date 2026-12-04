@@ -1,0 +1,14 @@
+score 1
+title shop launched (SFX)
+tempo 0 60
+length 0.9
+tail 0.4
+seed 1
+include sfx.inc
+master gain=2.3
+note 0 0.8 fx_sweep D4 96
+ramp fx_sweep.pitch 0 0.8 -1200 1200
+ramp fx_sweep.cutoff 0 0.8 -1 1.5
+note 0 0.3 kit_kick A1 120
+note 0.6 0.3 synth_glass D7 96
+note 0 0.8 fx_air 60 90

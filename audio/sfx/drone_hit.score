@@ -1,0 +1,10 @@
+score 1
+title drone hit (SFX)
+tempo 0 60
+length 0.06
+tail 0.05
+seed 1
+include sfx.inc
+master gain=7.5
+note 0 0.03 electronic_metal 60 100
+note 0 0.04 fx_blip E5 80

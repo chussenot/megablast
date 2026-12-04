@@ -1,0 +1,20 @@
+# 5/4 (3+2), driving: the gallop on the three, the backbeat on the two.
+note 0    0.4 kit_kick A1 122
+note 0.75 0.3 kit_kick A1 94
+note 1    0.4 kit_kick A1 110
+note 2    0.3 kit_snare G3 112
+note 2    0.3 kit_snare_wires 60 106
+note 3    0.4 kit_kick A1 118
+note 3.75 0.3 kit_kick A1 94
+note 4    0.3 kit_snare G3 114
+note 4    0.3 kit_snare_wires 60 108
+note 0   0.1 kit_hat 60 96
+note 0.5 0.1 kit_hat 60 70
+note 1   0.1 kit_hat 60 90
+note 1.5 0.1 kit_hat 60 70
+note 2   0.1 kit_hat 60 94
+note 2.5 0.1 kit_hat 60 70
+note 3   0.1 kit_hat 60 96
+note 3.5 0.1 kit_hat 60 70
+note 4   0.1 kit_hat 60 92
+note 4.5 0.2 kit_hat_open 60 82

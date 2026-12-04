@@ -40,6 +40,12 @@ mise run snapshot -- --scenario boss --out shots
 mise run playtest -- -t 30 -e 5               # record the autopilot under Xvfb
 ```
 
+The soundtrack and effects are Sonomorph scores under `audio/`, rendered
+by `build.rs` (a C compiler and, on Linux, `libasound2-dev` are needed).
+`cargo build --no-default-features` builds a silent game without either;
+`MEGABLAST_MUTE=1` silences a normal build. See
+[docs/AUDIO.md](docs/AUDIO.md).
+
 ## Studio tooling
 
 Headless instruments for playing and looking at the game without a
@@ -54,3 +60,9 @@ sequential waves, using git worktrees, `pact` (file leases +
 messaging), and `bd` (issue tracking). Retrospective, including where
 the coordination held and where it didn't:
 [Megablast Coordination Audit](https://claude.ai/code/artifact/818d328c-9e06-48f6-aae6-841e823d31a0).
+
+## Fonts
+
+Bundled under the SIL Open Font License 1.1 (licences in `assets/fonts/`):
+Orbitron (The Orbitron Project Authors), Share Tech Mono (Carrois Type
+Design) and Chakra Petch (The Chakra Petch Project Authors).

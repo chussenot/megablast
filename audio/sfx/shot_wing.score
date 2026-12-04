@@ -1,0 +1,10 @@
+score 1
+title shot wing (SFX)
+tempo 0 60
+length 0.06
+tail 0.05
+seed 1
+include sfx.inc
+master gain=16.0
+note 0 0.04 fx_pew E6 86
+note 0 0.03 fx_air 60 50

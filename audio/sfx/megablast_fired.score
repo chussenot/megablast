@@ -1,0 +1,21 @@
+score 1
+title megablast fired (SFX)
+tempo 0 60
+length 2.2
+tail 0.8
+seed 1
+include sfx.inc
+master gain=0
+note 0 1.6 fx_boom D1 127
+note 0 0.6 kit_kick A1 127
+note 0 1.5 fx_noise C7 120
+note 0 1.2 synth_bass D1 120
+note 0 1.8 fx_sweep D5 104
+note 0 1.8 fx_sweep A5 96
+ramp fx_sweep.pitch 0 1.8 0 -2400
+ramp fx_sweep.cutoff 0 1.8 1.5 -1.5
+note 0.1 0.2 synth_glass D7 100
+note 0.2 0.2 synth_glass A6 96
+note 0.3 0.2 synth_glass E6 92
+note 0.4 0.6 synth_glass D6 90
+note 0.4 1.2 fx_noise G5 96
