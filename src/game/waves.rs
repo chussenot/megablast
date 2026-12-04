@@ -31,6 +31,10 @@ pub const BOSS_GATE_TICKS: u32 = 600;
 pub const MIDBOSS_WARNING_TICKS: u32 = 240;
 pub const BOSS_WARNING_TICKS: u32 = 360;
 
+/// Megablast hint: S1, t ≥ 20 s, ≥ 12 enemy bullets (§9.7).
+pub const MEGABLAST_HINT_TICKS: u32 = 20 * 120;
+pub const MEGABLAST_HINT_BULLETS: usize = 12;
+
 const TPS: f32 = 120.0;
 
 fn secs(s: f32) -> u32 {
@@ -275,6 +279,7 @@ impl Game {
             w.ticks_left = w.ticks_left.saturating_sub(1);
         }
         self.edge_warnings.retain(|w| w.ticks_left > 0);
+        self.check_hints();
         match self.state {
             GameState::SectorIntro | GameState::Playing(PlayPhase::Waves) => self.tick_waves(),
             GameState::Playing(PlayPhase::MidBossGate) => self.tick_gate(MIDBOSS_GATE_TICKS),
@@ -286,6 +291,25 @@ impl Game {
                 self.tick_warning(BOSS_WARNING_TICKS, PlayPhase::Boss)
             }
             _ => {}
+        }
+    }
+
+    /// The Megablast and Focus hints (§9.7).
+    fn check_hints(&mut self) {
+        if self.sector == 1
+            && self.scheduler.scroll_ticks >= MEGABLAST_HINT_TICKS
+            && self.megablast.stocks >= 1
+            && self.enemy_bullets.len() >= MEGABLAST_HINT_BULLETS
+        {
+            self.show_hint(Hint::Megablast);
+        }
+        let loom_telegraph = self.enemies.iter().any(|e| {
+            e.kind == EnemyKind::Loom
+                && e.pattern != Some(crate::levels::PatternId::LoomCurtain)
+                && e.telegraph.is_some_and(|t| t.ticks == 0)
+        });
+        if loom_telegraph {
+            self.show_hint(Hint::Focus);
         }
     }
 

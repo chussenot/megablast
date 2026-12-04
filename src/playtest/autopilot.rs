@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::game::{player, shop, weapons, Game, GameState, Input, Item};
+use crate::game::{player, shop, weapons, Game, GameState, Input, Item, PlayPhase};
 use crate::game::{PLAYFIELD_HEIGHT, PLAYFIELD_WIDTH};
 use crate::levels::EnemyKind;
 use crate::FIXED_DT;
@@ -80,30 +80,42 @@ impl Skill {
     /// The tuning knobs for this skill level (see [`SkillParams`]).
     pub fn params(self) -> SkillParams {
         match self {
-            // Reaction times are human-scale: ~280 ms / ~180 ms / ~90 ms.
+            // Reaction times per §13: 250 ms / 150 ms / 80 ms.
             Skill::Novice => SkillParams {
-                reaction_ticks: 34,
-                lookahead_s: 0.25,
-                samples: 5,
+                reaction_ticks: 30,
+                lookahead_s: 0.3,
+                samples: 7,
                 safety_margin: 0.0,
                 aim_noise_px: 40.0,
                 distraction: 0.25,
+                focus_share: 0.5,
+                panic_px: 40.0,
+                density_trigger: 0,
+                prediction: 0.35,
             },
             Skill::Average => SkillParams {
-                reaction_ticks: 22,
+                reaction_ticks: 18,
                 lookahead_s: 0.35,
                 samples: 7,
                 safety_margin: 3.0,
                 aim_noise_px: 18.0,
                 distraction: 0.08,
+                focus_share: 0.8,
+                panic_px: 40.0,
+                density_trigger: 40,
+                prediction: 0.6,
             },
             Skill::Expert => SkillParams {
-                reaction_ticks: 11,
+                reaction_ticks: 10,
                 lookahead_s: 0.5,
                 samples: 10,
                 safety_margin: 6.0,
                 aim_noise_px: 4.0,
                 distraction: 0.0,
+                focus_share: 0.85,
+                panic_px: 24.0,
+                density_trigger: 50,
+                prediction: 1.0,
             },
         }
     }
@@ -152,6 +164,16 @@ pub struct SkillParams {
     /// `DISTRACTED_SIGHT_PX` away are invisible to the bot. Models a
     /// player watching their own ship instead of the screen.
     pub distraction: f32,
+    /// Share of boss time spent in focus (§13: 50% / 80% / 85%), when the
+    /// current position is safe.
+    pub focus_share: f32,
+    /// Megablast when a bullet is this close to the core (panic)...
+    pub panic_px: f32,
+    /// ...or when at least this many bullets are on screen (0 = never).
+    pub density_trigger: usize,
+    /// Share of its own reaction time the bot compensates for when it
+    /// plans (0 = acts on a stale picture, 1 = full anticipation).
+    pub prediction: f32,
 }
 
 /// Fixed scoring weights shared by every skill. Units are "points"; only
@@ -629,6 +651,8 @@ pub struct Autopilot {
     last_dir: usize,
     aim_noise: f32,
     distracted: bool,
+    /// This window may use focus (rolled with `focus_share`).
+    focus_ok: bool,
     ticks: u32,
     /// Alternates press/release so the shop's edge detection sees presses.
     pulse_high: bool,
@@ -654,6 +678,7 @@ impl Autopilot {
             last_dir: 0,
             aim_noise: 0.0,
             distracted: false,
+            focus_ok: false,
             ticks: 0,
             pulse_high: false,
             shop_pulses: 0,
@@ -693,7 +718,13 @@ impl Autopilot {
                     ..Input::default()
                 }
             }
-            GameState::Playing(_) | GameState::SectorIntro | GameState::Attract => {
+            // The fly-in ignores steering; menus get a confirm pulse.
+            GameState::SectorIntro | GameState::Paused => Input::default(),
+            GameState::GameOver | GameState::Victory => Input {
+                confirm: self.pulse(),
+                ..Input::default()
+            },
+            GameState::Playing(_) | GameState::Attract => {
                 let intent = self.playing_intent(game);
                 self.latency.push_back(intent);
                 let acted = if self.latency.len() > self.params.reaction_ticks {
@@ -707,7 +738,6 @@ impl Autopilot {
                 }
             }
             GameState::Shop => self.shop_input(game),
-            GameState::Paused | GameState::GameOver | GameState::Victory => Input::default(),
         }
     }
 
@@ -754,9 +784,11 @@ impl Autopilot {
             let n = self.params.aim_noise_px;
             self.aim_noise = (self.rng.next_f32() * 2.0 - 1.0) * n;
             self.distracted = self.rng.next_f32() < self.params.distraction;
+            self.focus_ok = self.rng.next_f32() < self.params.focus_share;
         }
 
         let mut view = View::observe(game);
+        self.project(&mut view);
         if self.distracted {
             let (px, py) = (view.player_x, view.player_y);
             view.bullets
@@ -794,14 +826,72 @@ impl Autopilot {
         });
 
         let (dx, dy) = DIRECTIONS[best];
+        let boss_fight = matches!(
+            game.state,
+            GameState::Playing(PlayPhase::Boss | PlayPhase::MidBoss)
+        );
         Input {
             left: dx < 0,
             right: dx > 0,
             up: dy < 0,
             down: dy > 0,
             fire: true,
+            focus: boss_fight && self.focus_ok && scores[best].danger < SAFE_DANGER,
+            megablast: self.wants_megablast(game, &view),
             ..Input::default()
         }
+    }
+
+    /// Moves the view to when this decision will act: the ship replays
+    /// the inputs still queued, everything else drifts on its velocity.
+    /// Humans compensate for their own reaction time the same way; the
+    /// latency then only costs what changed unseen (new or aimed shots).
+    fn project(&self, view: &mut View) {
+        let dt = crate::FIXED_DT;
+        let r = player::PLAYER_RADIUS;
+        let n = (self.latency.len() as f32 * self.params.prediction) as usize;
+        for i in self.latency.iter().take(n) {
+            let dx = i.right as i8 - i.left as i8;
+            let dy = i.down as i8 - i.up as i8;
+            let speed = if i.focus {
+                player::FOCUS_SPEED
+            } else {
+                player::SPEED
+            };
+            let norm = if dx != 0 && dy != 0 {
+                std::f32::consts::FRAC_1_SQRT_2
+            } else {
+                1.0
+            };
+            let step = speed * norm * dt;
+            view.player_x = (view.player_x + dx as f32 * step).clamp(r, PLAYFIELD_WIDTH - r);
+            view.player_y = (view.player_y + dy as f32 * step).clamp(r, PLAYFIELD_HEIGHT - r);
+        }
+        let lag = n as f32 * dt;
+        let drift = |m: &mut Mover| {
+            m.x += m.vx * lag;
+            m.y += m.vy * lag;
+        };
+        view.bullets.iter_mut().for_each(drift);
+        view.pickups.iter_mut().for_each(drift);
+        view.enemies.iter_mut().for_each(|e| drift(&mut e.mover));
+    }
+
+    /// §13 Megablast policy: panic (a bullet within `panic_px`) or a
+    /// density trigger, with a stock in hand and no shockwave running.
+    fn wants_megablast(&self, game: &Game, view: &View) -> bool {
+        let mb = &game.megablast;
+        if mb.stocks == 0 || mb.shockwave.is_some() || !game.state.is_playing() {
+            return false;
+        }
+        let (px, py) = (view.player_x, view.player_y);
+        let panic = view
+            .bullets
+            .iter()
+            .any(|b| (b.x - px).hypot(b.y - py) - b.r < self.params.panic_px);
+        let dense =
+            self.params.density_trigger > 0 && view.bullets.len() >= self.params.density_trigger;
+        panic || dense
     }
 
     /// Column under the best target: on-screen enemies above the ship,
@@ -1034,6 +1124,9 @@ mod tests {
         for _ in 0..200 {
             let input = bot.input(&game);
             game.tick(&input, FIXED_DT);
+            if game.state == GameState::Victory {
+                break;
+            }
         }
         assert_eq!(game.state, GameState::Victory);
         assert_eq!(game.credits, 5000);
