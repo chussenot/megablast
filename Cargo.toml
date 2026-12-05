@@ -18,7 +18,7 @@ glyphon = "0.12.0"
 wgpu = "30.0.0"
 winit = "0.30.13"
 
-# Sonomorph after 0.2.0 (main at the `Library` merge), pinned by rev. The
+# Sonomorph 0.3.0 (tag `0.3.0`), pinned by rev. The
 # build script renders with the studio (`render-advanced`, a C compiler)
 # and embeds the live rigs' files; the game links the mixer and the
 # studio too, to play the sector and boss themes live from one shared
@@ -27,13 +27,13 @@ winit = "0.30.13"
 # own mix, the mixer and the live themes in one callback.
 [dependencies.sonomorph]
 git = "https://github.com/chussenot/sonomorph.git"
-rev = "4a7ba200d920397f6c7b611e42074ec2a609aab9"
+rev = "a0f71834b9722a0ebfbbbdab6a959e6c820b362d"
 features = ["render-advanced", "output"]
 optional = true
 
 [build-dependencies.sonomorph]
 git = "https://github.com/chussenot/sonomorph.git"
-rev = "4a7ba200d920397f6c7b611e42074ec2a609aab9"
+rev = "a0f71834b9722a0ebfbbbdab6a959e6c820b362d"
 features = ["render-advanced"]
 optional = true
 
