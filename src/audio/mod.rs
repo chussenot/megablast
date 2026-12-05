@@ -75,6 +75,29 @@ impl Audio {
         }
     }
 
+    /// The Bash Games splash's sting (`audio/music/logo/`), on the splash's
+    /// first frame. It holds the music, so the title theme waits for it.
+    pub fn logo(&mut self) {
+        #[cfg(feature = "audio")]
+        if let Some((out, ..)) = &mut self.live {
+            out.send(Msg::Command(sonomorph::advanced::Command::Play {
+                sound: Cue::Logo,
+                gain: 1.0,
+                pan: 0.0,
+                pitch: 1.0,
+                duck: 0.0,
+            }));
+        }
+    }
+
+    /// A skipped splash cuts its sting.
+    pub fn cut_logo(&mut self) {
+        #[cfg(feature = "audio")]
+        if let Some((out, ..)) = &mut self.live {
+            out.send(Msg::Command(sonomorph::advanced::Command::CutHeld));
+        }
+    }
+
     /// Feeds one tick: `game` after the tick, `events` the ones it made.
     pub fn update(&mut self, game: &Game, events: &[(u64, GameEvent)]) {
         #[cfg(feature = "audio")]

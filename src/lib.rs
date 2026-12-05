@@ -14,6 +14,7 @@ pub mod game;
 pub mod levels;
 pub mod playtest;
 pub mod render;
+pub mod splash;
 
 /// Fixed simulation tick rate (120 Hz), independent of the display's
 /// refresh rate. Shared by the windowed loop and every headless tool so a

@@ -33,7 +33,10 @@ macro_rules! cues {
 
             /// The stingers: a music change waits until they finish.
             fn holds_music(self) -> bool {
-                matches!(self, Cue::Warning | Cue::Clear | Cue::GameOver | Cue::Victory)
+                matches!(
+                    self,
+                    Cue::Warning | Cue::Clear | Cue::GameOver | Cue::Victory | Cue::Logo
+                )
             }
 
             /// Past the mixer's 48 voices it steals the lowest rank, the
@@ -46,6 +49,7 @@ macro_rules! cues {
                     | Cue::Clear
                     | Cue::GameOver
                     | Cue::Victory
+                    | Cue::Logo
                     | Cue::MegablastFired
                     | Cue::PlayerDied
                     | Cue::BossPhaseChanged
@@ -69,6 +73,7 @@ music: [
     Shop = "shop",
     GameOver = "gameover",
     Victory = "victory",
+    Logo = "logo",
 ]
 sfx: [
     ShotCannon = "shot_cannon",

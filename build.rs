@@ -134,7 +134,7 @@ mod audio {
         let mut jobs = Vec::new();
         for cue in [
             "title", "sector1", "sector2", "sector3", "boss", "warning", "clear", "shop",
-            "gameover", "victory",
+            "gameover", "victory", "logo",
         ] {
             let score = root.join("music").join(cue).join(format!("{cue}.score"));
             jobs.push(Job {

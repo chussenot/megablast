@@ -20,6 +20,7 @@ pub mod scene;
 pub mod scenes;
 pub mod screens;
 pub mod shapes;
+pub mod splash;
 pub mod text;
 pub mod viewport;
 
@@ -146,6 +147,8 @@ pub struct Renderer {
     last_stats: FrameStats,
     /// When `render` last ran, for the UI clock.
     last_render: Option<Instant>,
+    /// The Bash Games splash's texture and pipeline while it plays.
+    splash: Option<splash::SplashGpu>,
 }
 
 impl Renderer {
@@ -355,6 +358,7 @@ impl Renderer {
             effects: EffectsLevel::from_env(),
             last_stats: FrameStats::default(),
             last_render: None,
+            splash: None,
         }
     }
 
@@ -401,6 +405,34 @@ impl Renderer {
     /// (frames a tool simulates but does not capture).
     pub fn advance(&mut self, input: &FrameInput) {
         self.state.advance(input);
+    }
+
+    /// One frame of the Bash Games splash (`crate::splash`) instead of the
+    /// game: uploads `frame` (RGBA, `size`) when the picture changed, then
+    /// draws and presents.
+    pub fn render_splash(&mut self, frame: Option<&[u8]>, size: (u32, u32)) {
+        let Some(target) = &self.surface else {
+            return;
+        };
+        let gpu = self
+            .splash
+            .get_or_insert_with(|| splash::SplashGpu::new(&self.device, target.view_format, size));
+        if let Some(rgba) = frame {
+            gpu.upload(&self.queue, rgba);
+        }
+        splash::present(
+            &target.surface,
+            &target.config,
+            target.view_format,
+            &self.device,
+            &self.queue,
+            gpu,
+        );
+    }
+
+    /// The splash is over: its texture is freed.
+    pub fn end_splash(&mut self) {
+        self.splash = None;
     }
 
     /// `main.rs`'s call: adapts the sim through `SceneView::from_game`,

@@ -31,6 +31,7 @@ use megablast::events;
 use megablast::game::{Game, Input};
 use megablast::playtest::{Autopilot, Skill};
 use megablast::render::{RenderState, Renderer};
+use megablast::splash;
 use megablast::{FIXED_DT, TICKS_PER_SECOND};
 
 const LOGICAL_WIDTH: u32 = 600;
@@ -191,6 +192,35 @@ struct App {
     stats: Stats,
     /// Soundtrack and effects (docs/AUDIO.md); silent for autoplay runs.
     audio: Audio,
+    /// The Bash Games splash while it plays, before the title
+    /// (docs/SPLASH.md); `None` once it is over or skipped.
+    splash: Option<SplashRun>,
+}
+
+/// A splash under way, and when its first frame was drawn: the clock, and
+/// the sting, start there so the two keep time.
+struct SplashRun {
+    splash: splash::Splash<'static>,
+    started: Option<Instant>,
+}
+
+/// The splash to start with: none for autoplay runs, with
+/// `MEGABLAST_SPLASH=off`, or when its pack cannot be read (the game then
+/// simply starts at its title).
+fn start_splash(options: &Options, reduced_motion: bool) -> Option<SplashRun> {
+    if options.autoplay.is_some() || !splash::enabled() {
+        return None;
+    }
+    match splash::Pack::parse(splash::PACK) {
+        Ok(pack) => Some(SplashRun {
+            splash: splash::Splash::new(pack, reduced_motion),
+            started: None,
+        }),
+        Err(err) => {
+            eprintln!("megablast: splash: {err}; starting at the title");
+            None
+        }
+    }
 }
 
 impl App {
@@ -228,6 +258,7 @@ impl App {
                 ticks: 0,
             },
             audio: Audio::open(options.autoplay.is_none()),
+            splash: None,
         }
     }
 
@@ -321,7 +352,22 @@ impl ApplicationHandler for App {
                     },
                 is_synthetic: false,
                 ..
-            } => self.set_input_key(physical_key, state),
+            } => {
+                // While the splash plays, a key press skips it and does
+                // nothing else.
+                if self.splash.is_some() {
+                    if state == ElementState::Pressed {
+                        self.end_splash(true);
+                    }
+                    return;
+                }
+                self.set_input_key(physical_key, state);
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } if self.splash.is_some() => self.end_splash(true),
+            WindowEvent::RedrawRequested if self.splash.is_some() => self.draw_splash(),
             WindowEvent::RedrawRequested => {
                 self.stats.frames += 1;
                 if let Some(renderer) = &mut self.renderer {
@@ -362,6 +408,13 @@ impl ApplicationHandler for App {
         }
 
         let now = Instant::now();
+        // The game waits behind the splash: no ticks, so the title and its
+        // music start when the splash is over.
+        if self.splash.is_some() {
+            self.last_update = now;
+            window.request_redraw();
+            return;
+        }
         self.accumulator += now.duration_since(self.last_update).as_secs_f32();
         self.last_update = now;
 
@@ -430,6 +483,49 @@ impl ApplicationHandler for App {
 }
 
 impl App {
+    /// One frame of the splash. Its first frame starts its clock and its
+    /// sting; past its length, or on a frame that cannot be decoded, it is
+    /// over.
+    fn draw_splash(&mut self) {
+        let (Some(run), Some(renderer)) = (&mut self.splash, &mut self.renderer) else {
+            return;
+        };
+        let started = *run.started.get_or_insert_with(|| {
+            self.audio.logo();
+            Instant::now()
+        });
+        let elapsed = started.elapsed().as_secs_f32();
+        let ended = run.splash.timeline.over(elapsed) || {
+            let size = run.splash.size();
+            match run.splash.frame(elapsed) {
+                Ok(frame) => {
+                    renderer.render_splash(frame, size);
+                    false
+                }
+                Err(err) => {
+                    eprintln!("megablast: splash: {err}; on to the title");
+                    true
+                }
+            }
+        };
+        if ended {
+            self.end_splash(false);
+        }
+    }
+
+    /// The splash is over. Skipped, its sting is cut; played through, it
+    /// has already ended with the picture.
+    fn end_splash(&mut self, skipped: bool) {
+        self.splash = None;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.end_splash();
+        }
+        if skipped {
+            self.audio.cut_logo();
+        }
+        self.last_update = Instant::now();
+    }
+
     /// Tracks held keys (matched on `PhysicalKey`, so bindings survive
     /// non-QWERTY layouts) and derives the sim's `Input` from them
     /// (GAMEPLAY_DESIGN.md §1). Several keys share buttons, so the button
@@ -558,6 +654,10 @@ fn main() -> ExitCode {
         }
     };
     let mut app = App::new(&options);
+    let reduced = app.game.effects_reduced
+        || megablast::render::scene::EffectsLevel::from_env()
+            == megablast::render::scene::EffectsLevel::Reduced;
+    app.splash = start_splash(&options, reduced);
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("megablast: event loop terminated with an error: {e}");
         return ExitCode::FAILURE;

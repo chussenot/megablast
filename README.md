@@ -78,6 +78,9 @@ boss, shop, stingers).
 `MEGABLAST_MUTE=1` silences a normal build. See
 [docs/AUDIO.md](docs/AUDIO.md).
 
+The game opens with the Bash Games splash (any key skips it;
+`MEGABLAST_SPLASH=off` turns it off): see [docs/SPLASH.md](docs/SPLASH.md).
+
 ## Studio tooling
 
 Headless instruments for playing and looking at the game without a

@@ -488,7 +488,7 @@ mod tests {
         for &cue in Cue::ALL {
             let stinger = matches!(
                 cue,
-                Cue::Warning | Cue::Clear | Cue::GameOver | Cue::Victory
+                Cue::Warning | Cue::Clear | Cue::GameOver | Cue::Victory | Cue::Logo
             );
             assert_eq!(cue.holds_music(), stinger, "{cue:?}");
         }

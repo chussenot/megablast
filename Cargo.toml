@@ -13,6 +13,8 @@ default = ["audio"]
 audio = ["dep:sonomorph"]
 
 [dependencies]
+# The Bash Games splash's PNG frames (src/splash.rs), as Arkanoid does.
+image = { version = "0.25.9", default-features = false, features = ["png"] }
 bytemuck = "1.25.2"
 glyphon = "0.12.0"
 wgpu = "30.0.0"
