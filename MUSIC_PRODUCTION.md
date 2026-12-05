@@ -352,9 +352,10 @@ plays the result (state machine, gains, throttling, offline capture) is in
 ## 6. Sonomorph proposals
 
 **[PROPOSAL]** Limits met while writing this score; none blocks delivery.
-Sonomorph 0.2.0 shipped P6, P7, P8, P9, P10, P11 and P12, and Megablast
-adopted them (docs/AUDIO.md; the status of each is noted below). P1 to
-P5 and P13 to P15 stay open.
+Sonomorph 0.2.0 shipped P6, P7, P8, P9, P10, P11 and P12, and its main
+branch after 0.2.0 P13 and P14; Megablast adopted them all
+(docs/AUDIO.md; the status of each is noted below). P1 to P5 and P15
+stay open.
 
 - **P1. A true-peak limiter.** The master limiter is sample-peak: at
   `limit=-1.5` the drum machine's hats and claps still made inter-sample
@@ -418,18 +419,23 @@ Met by Sonomorph 0.2.0 and adopted (docs/AUDIO.md):
   `tanh(atanh(y) + x)`, following `MusicLevel` and `Volume` themselves);
   a music-bus hook for a live source remains open.*
 
+Met by Sonomorph's main after 0.2.0 (`Library`, docs/library-design.md
+there) and adopted (docs/AUDIO.md, "One library, in the binary"):
+
+- **P13. Embedded rigs.** A live studio opened files: the score, its
+  includes and the library's samples, by path. A shipped binary on
+  another machine had neither (the paths are `CARGO_MANIFEST_DIR`s), so
+  it played the QOA loops. *Shipped: `Library::open_from(files)`, a
+  byte source the engine reads everything through, with nothing falling
+  back to disk; `Score::inputs` and `Score::samples` list what to embed.
+  `build.rs` writes the table; the game opens the rigs from it.*
+- **P14. Shared samples.** Each studio decoded the library again (the
+  orchestra was most of the 120 MB). *Shipped: `Library`, decoded once
+  and shared by `Arc`; `Studio::open_live_looping_in`; `warm`. The
+  loader thread warms every theme ahead, and a theme change is a parse.*
+
 Open (docs/AUDIO.md, "Known limits"):
 
-- **P13. Embedded rigs.** A live studio opens files: the score, its
-  includes and the library's samples, by path. A shipped binary on
-  another machine has neither (the paths are `CARGO_MANIFEST_DIR`s), so
-  it plays the QOA loops. Proposed: `Studio::open_live_from(source:
-  &dyn Fn(&Path) -> Option<&[u8]>)`, or a packed rig format build.rs can
-  write and `include_bytes!`.
-- **P14. Shared samples.** Each studio decodes the library again (the
-  orchestra is most of the 120 MB). A `Library` handle opened once and
-  shared (`Arc`) by studios would cut a theme change's cost and allow
-  keeping the next cue warm.
 - **P15. Measured worst case.** The docs say it: there is no measurement
   of the worst case on an audio thread. Megablast measures its own
   callback (docs/AUDIO.md); a `Studio::cost()` per block would let a
