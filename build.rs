@@ -2,6 +2,12 @@
 //! `$OUT_DIR/audio/`: every `audio/music/<cue>/<cue>.score` to QOA, every
 //! `audio/sfx/<event>.score` to mono mu-law at 22,050 Hz. Nothing rendered
 //! is committed. Without the `audio` feature this does nothing.
+//!
+//! It also writes `$OUT_DIR/rigs.rs`: every file the live themes' rigs
+//! read (each score, its includes, its sample maps and their samples,
+//! `Score::inputs` and `Score::samples`), as `include_bytes!` keyed by
+//! the path the engine asks for, so the game opens the rigs from its own
+//! bytes wherever the binary runs (docs/AUDIO.md, "Live music").
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -51,10 +57,77 @@ mod audio {
         v
     }
 
+    /// The cues that play live (`audio::live::LIVE`), by score name.
+    const LIVE: [&str; 4] = ["sector1", "sector2", "sector3", "boss"];
+
+    /// Writes `$OUT_DIR/rigs.rs`: `SCORES`, each live cue's score path as
+    /// the engine will be asked for it, and `FILES`, every file those
+    /// rigs read, sorted by path for a binary search, each embedded once
+    /// however many rigs share it.
+    fn embed_rigs(root: &Path, out_dir: &Path) {
+        let mut scores = Vec::new();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for cue in LIVE {
+            let path = root.join("music").join(cue).join(format!("{cue}.score"));
+            let score = Score::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let inputs = score.inputs();
+            // The engine asks for the score by the string it was opened with.
+            scores.push((cue, inputs[0].path.clone()));
+            files.extend(inputs.iter().map(|i| i.path.clone()));
+            files.extend(
+                score
+                    .samples()
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+            );
+        }
+        files.sort();
+        files.dedup();
+        for p in &files {
+            println!("cargo:rerun-if-changed={}", p.display());
+        }
+        let quote = |p: &Path| format!("{:?}", p.to_str().expect("a UTF-8 path"));
+        let mut src = String::from(
+            "// Written by build.rs: what the live rigs read, embedded.
+             /// Each live cue's score, by cue name, as the engine is asked for it.
+             pub static SCORES: &[(&str, &str)] = &[
+",
+        );
+        for (cue, path) in &scores {
+            src.push_str(&format!(
+                "    ({cue:?}, {}),
+",
+                quote(path)
+            ));
+        }
+        src.push_str(
+            "];
+             /// Every file the rigs read, by the path the engine asks for, sorted.
+             pub static FILES: &[(&str, &[u8])] = &[
+",
+        );
+        for p in &files {
+            let q = quote(p);
+            src.push_str(&format!(
+                "    ({q}, include_bytes!({q})),
+"
+            ));
+        }
+        src.push_str(
+            "];
+",
+        );
+        let dest = out_dir.join("rigs.rs");
+        if fs::read_to_string(&dest).ok().as_deref() != Some(&src) {
+            fs::write(&dest, src).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
+        }
+    }
+
     pub fn render_all() {
         let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("audio");
-        let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("audio");
+        let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+        let out = out_dir.join("audio");
         fs::create_dir_all(&out).unwrap();
+        embed_rigs(&root, &out_dir);
         println!("cargo:rerun-if-changed={}", root.join("music").display());
         println!("cargo:rerun-if-changed={}", root.join("sfx").display());
 

@@ -76,14 +76,27 @@ LUFS for a whole run), with every bus and instrument reachable. The QOA
 loop stays as the fallback.
 
 **The loop.** A theme is one studio, opened to loop
-(`Studio::open_live_looping`, Sonomorph 0.2.0; ~0.5 s and ~120 MB, on a
-loader thread): every pass plays the score's notes again, one `length`
-apart, with the effects running on across the seam, as the QOA loop's
-passes did when it was rendered, so a reverb's tail lands in the next
-pass exactly as it does in the loop. The studio is freed on the loader
-thread once the theme has faded out. (Before 0.2.0 a live studio played
-its score once, so every pass was its own studio, opened twenty seconds
-ahead and overlapped for 6 s at the seam.)
+(`Studio::open_live_looping_in`, Sonomorph 0.2.0, on a loader thread):
+every pass plays the score's notes again, one `length` apart, with the
+effects running on across the seam, as the QOA loop's passes did when it
+was rendered, so a reverb's tail lands in the next pass exactly as it
+does in the loop. The studio is dropped on the loader thread once the
+theme has faded out. (Before 0.2.0 a live studio played its score once,
+so every pass was its own studio, opened twenty seconds ahead and
+overlapped for 6 s at the seam.)
+
+**One library, in the binary.** Every studio opens in one
+`sonomorph::advanced::Library` (`live::library`): the orchestra is
+decoded once and shared by the four themes, and the loader thread warms
+it with every theme's maps when it has nothing else to do, so a theme
+change costs the parse of its score (MUSIC_PRODUCTION.md §6, P14).
+`build.rs` embeds every file the rigs read (each score, its includes,
+its sample maps and their samples, listed by `Score::inputs` and
+`Score::samples`) under the path the engine asks for, and the library
+reads from those bytes alone, never from a file, so the game plays live
+wherever the binary runs (P13). A file the table lacks fails the open
+naming it, which `the_binary_carries_every_file_the_live_rigs_read`
+checks for every theme.
 
 **The mix.** `Band` renders the mixer, then adds the live passes under
 the mixer's own soft limit (`tanh(atanh(y) + master × music)`), scaled by
@@ -122,7 +135,7 @@ that opens a studio in line, which only `audiocap` does.)
 | When | |
 |---|---|
 | `MEGABLAST_LIVE=0`, or `audiocap --live off` | every loop pre-rendered, as before |
-| A studio fails to open (no score or library on disk: a binary moved off its build tree) | that cue, from then on; one line on stderr |
+| A studio fails to open (a rig that does not parse, or a file missing from the embedded table) | that cue, from then on; one line on stderr |
 | The callback's load, averaged over ~50 buffers, passes 60 % | every live cue, from then on; one line on stderr |
 
 **Determinism.** `audiocap` opens studios in line (`Loader::inline`), so
@@ -131,12 +144,10 @@ identical). The device opens them on a thread, so there a theme starts
 when its studio is ready, ~0.5 s after the change (during the WARNING
 for the boss); a pass then renders the same samples for the same moves.
 
-**Known limits.** The studio reads the score and Sonomorph's library from
-the paths they had at build time (MUSIC_PRODUCTION.md §6, P13); a moved
-binary falls back. ~120 MB per studio, two while a theme fades into
-another (P14). The CPU guard has not been exercised on a real device
+**Known limits.** The CPU guard has not been exercised on a real device
 under load, and the mappings were measured, not yet judged by ear in
-play.
+play. The whole orchestra the four themes use stays decoded for the
+run (`Library::bytes`, see below); nothing frees it short of quitting.
 
 ## Effects
 
@@ -179,7 +190,12 @@ compiler (the studio).
 - Edit a score and `cargo build`: only the changed cue renders. A cold
   render of all 61 sounds takes about 7 s on 16 cores (sonomorph is built
   at opt-level 3 even in dev); a no-op build is unaffected. The embedded
-  audio adds about 26 MB to the binary.
+  audio adds about 26 MB to the binary, and the live rigs' files (four
+  scores with their includes, 24 sample maps and their FLAC samples,
+  about 420 files) another 26 MB: `audiocap` is 53 MB against 27 MB
+  without them. Decoded, the four themes' orchestra is 108 MB, held once
+  for the run; a theme opens in about 0.4 s cold (the first, decoding on
+  the loader thread) and about 1.5 ms once the library is warm.
 - One cue as a WAV, loudness and seams: `scripts/render-previews.sh`
   (MUSIC_PRODUCTION.md §2).
 - A whole run, mixed as the game mixes it:

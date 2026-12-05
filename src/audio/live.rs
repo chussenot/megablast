@@ -9,18 +9,27 @@
 //! callback and `audiocap` drive it the same way, so the same commands at
 //! the same frames render the same samples.
 //!
-//! A theme is one studio, opened to loop (`Studio::open_live_looping`,
+//! A theme is one studio, opened to loop (`Studio::open_live_looping_in`,
 //! Sonomorph 0.2.0): every pass plays the score's notes again with the
 //! effects running on across the seam, as the pre-rendered loop's passes
 //! did, so a theme holds one studio for as long as it plays. A [`Pass`]
 //! is a studio sounding: the theme, or the one fading out under it.
+//!
+//! Every studio is opened in one [`Library`]: the orchestra is decoded
+//! once and shared by the themes, warmed ahead on the loader thread, so
+//! a theme change costs a parse. The library reads from the bytes
+//! `build.rs` embedded ([`rigs`]), never from a file, so the game plays
+//! live wherever the binary runs.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 
 use sonomorph::advanced::qoa::QoaStream;
 use sonomorph::advanced::{
-    Clip, Command, Mixer, MixerConfig, Param, Sound, Studio, Target, TargetKind, BLOCK_FRAMES,
+    Clip, Command, Library, Mixer, MixerConfig, Param, Sound, Studio, Target, TargetKind,
+    BLOCK_FRAMES,
 };
 use sonomorph::output::Mix;
 
@@ -28,6 +37,36 @@ use super::{mixer_config, Cue};
 
 /// The loops that play live. Each one's score is its own rig.
 pub const LIVE: [Cue; 4] = [Cue::Sector1, Cue::Sector2, Cue::Sector3, Cue::Boss];
+
+/// What the live rigs read, embedded by `build.rs`: each cue's score path
+/// as the engine asks for it, and every file under that path.
+pub mod rigs {
+    include!(concat!(env!("OUT_DIR"), "/rigs.rs"));
+
+    /// The bytes of the file the engine asks for, if the build embedded
+    /// it.
+    pub fn file(path: &std::path::Path) -> Option<&'static [u8]> {
+        let path = path.to_str()?;
+        FILES
+            .binary_search_by(|(p, _)| p.cmp(&path))
+            .ok()
+            .map(|i| FILES[i].1)
+    }
+
+    /// A live cue's score, as the engine is asked for it.
+    pub fn score(cue: super::Cue) -> Option<&'static str> {
+        SCORES
+            .iter()
+            .find(|(name, _)| *name == cue.name())
+            .map(|(_, path)| *path)
+    }
+}
+
+/// The game's one library: the orchestra decoded once for every theme,
+/// read from the embedded files.
+pub fn library() -> Arc<Library> {
+    Library::open_from(|path: &Path| rigs::file(path))
+}
 
 /// Passes sounding at most: a theme, the theme fading out under it, and
 /// room for a quick change. Allocated once.
@@ -61,16 +100,13 @@ pub struct Rig {
 }
 
 impl Rig {
-    /// Opens `cue`'s score live at `rate`, looping: the slow part (reads
-    /// the score and the library, decodes samples), never on the audio
-    /// thread.
-    pub fn open(cue: Cue, rate: u32) -> Result<Self, String> {
-        let path = format!(
-            "{}/audio/music/{n}/{n}.score",
-            env!("CARGO_MANIFEST_DIR"),
-            n = cue.name()
-        );
-        let studio = Studio::open_live_looping(&path, Some(rate)).map_err(|e| e.to_string())?;
+    /// Opens `cue`'s score live at `rate`, looping, in `library`: the
+    /// slow part (parses the score, and decodes what the library does not
+    /// hold yet), never on the audio thread.
+    pub fn open(cue: Cue, rate: u32, library: &Arc<Library>) -> Result<Self, String> {
+        let path = rigs::score(cue).ok_or_else(|| format!("{}: not a live cue", cue.name()))?;
+        let studio =
+            Studio::open_live_looping_in(path, Some(rate), library).map_err(|e| e.to_string())?;
         let names = studio.names(TargetKind::Instrument);
         let pick = |keep: &dyn Fn(&str) -> bool| -> Vec<Target> {
             (0..names.len())
@@ -122,11 +158,16 @@ impl Rig {
 }
 
 /// Where studios are opened and dropped: on a thread for the device (the
-/// callback must not wait on files), or at once for `audiocap`, which is
-/// what keeps a capture deterministic.
+/// callback must not wait on a parse), or at once for `audiocap`, which
+/// is what keeps a capture deterministic. Either holds the game's one
+/// [`Library`].
 pub enum Loader {
-    Inline(VecDeque<(Cue, Result<Rig, String>)>),
+    Inline {
+        library: Arc<Library>,
+        ready: VecDeque<(Cue, Result<Rig, String>)>,
+    },
     Thread {
+        library: Arc<Library>,
         jobs: Sender<Job>,
         done: Receiver<(Cue, Result<Rig, String>)>,
     },
@@ -139,29 +180,70 @@ pub enum Job {
 
 impl Loader {
     pub fn inline() -> Self {
-        Self::Inline(VecDeque::new())
+        Self::Inline {
+            library: library(),
+            ready: VecDeque::new(),
+        }
     }
 
-    /// A thread that opens studios and frees the ones the callback is done
-    /// with (freeing ~100 MB of samples is no job for an audio callback).
+    /// A thread that opens studios and drops the ones the callback is
+    /// done with (freeing is no job for an audio callback), and, when it
+    /// has nothing else to do, warms the library with every live theme's
+    /// maps, so that by the time a theme is asked for it costs a parse.
     pub fn thread() -> Self {
+        let library = library();
         let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
         let (results, done) = std::sync::mpsc::channel();
+        let warm_in = Arc::clone(&library);
         std::thread::spawn(move || {
-            for job in inbox {
+            let mut to_warm: VecDeque<Cue> = LIVE.into();
+            loop {
+                // A job waiting comes first; a theme asked for is not
+                // kept waiting on the themes that are not.
+                let job = if to_warm.is_empty() {
+                    inbox.recv().ok()
+                } else {
+                    match inbox.try_recv() {
+                        Ok(job) => Some(job),
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            let cue = to_warm.pop_front().expect("not empty");
+                            if let Some(path) = rigs::score(cue) {
+                                if let Err(e) = warm_in.warm(path) {
+                                    eprintln!("megablast: warming {}: {e}", cue.name());
+                                }
+                            }
+                            continue;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+                    }
+                };
+                let Some(job) = job else { return };
                 if let Job::Open(cue, rate) = job {
-                    if results.send((cue, Rig::open(cue, rate))).is_err() {
+                    if results.send((cue, Rig::open(cue, rate, &warm_in))).is_err() {
                         return;
                     }
                 }
             }
         });
-        Self::Thread { jobs, done }
+        Self::Thread {
+            library,
+            jobs,
+            done,
+        }
+    }
+
+    /// The library the studios share.
+    pub fn library(&self) -> &Arc<Library> {
+        match self {
+            Self::Inline { library, .. } | Self::Thread { library, .. } => library,
+        }
     }
 
     fn open(&mut self, cue: Cue, rate: u32) {
         match self {
-            Self::Inline(ready) => ready.push_back((cue, Rig::open(cue, rate))),
+            Self::Inline { library, ready } => {
+                ready.push_back((cue, Rig::open(cue, rate, library)));
+            }
             Self::Thread { jobs, .. } => {
                 let _ = jobs.send(Job::Open(cue, rate));
             }
@@ -176,7 +258,7 @@ impl Loader {
 
     fn poll(&mut self) -> Option<(Cue, Result<Rig, String>)> {
         match self {
-            Self::Inline(ready) => ready.pop_front(),
+            Self::Inline { ready, .. } => ready.pop_front(),
             Self::Thread { done, .. } => done.try_recv().ok(),
         }
     }
@@ -326,6 +408,11 @@ impl Band {
     /// The live theme sounding, if any.
     pub fn live_cue(&self) -> Option<Cue> {
         self.current
+    }
+
+    /// The library the live themes share.
+    pub fn library(&self) -> &Arc<Library> {
+        self.loader.library()
     }
 
     pub fn set_mood(&mut self, mood: Mood) {
@@ -617,6 +704,61 @@ mod tests {
         assert_eq!(band.live_cue(), None);
         run(&mut band, 1.5);
         assert!(band.passes.is_empty(), "faded out and dropped");
+    }
+
+    /// Every file a live rig reads is in the binary: the library reads
+    /// nothing from disk, so a rig that opens here opens anywhere.
+    #[test]
+    fn the_binary_carries_every_file_the_live_rigs_read() {
+        let library = library();
+        for cue in LIVE {
+            let path = rigs::score(cue).expect("a live cue has a score");
+            assert!(rigs::file(Path::new(path)).is_some(), "{path}");
+            library
+                .warm(path)
+                .unwrap_or_else(|e| panic!("{}: {e}", cue.name()));
+        }
+        assert!(rigs::file(Path::new("/no/such/file")).is_none());
+        assert!(library.maps() > 0 && library.bytes() > 0, "{library:?}");
+        // The themes share the orchestra: one copy, not one per theme.
+        let one_theme = {
+            let fresh = super::library();
+            fresh.warm(rigs::score(Cue::Boss).unwrap()).unwrap();
+            fresh.bytes()
+        };
+        assert!(
+            library.bytes() < 2 * one_theme,
+            "all four themes hold {} MB, the boss alone {} MB",
+            library.bytes() >> 20,
+            one_theme >> 20
+        );
+    }
+
+    /// Once the library is warm, opening a theme is a parse: well under
+    /// the half second a decode took.
+    #[test]
+    fn a_warm_theme_opens_without_a_decode() {
+        let library = library();
+        let cold = std::time::Instant::now();
+        let a = Rig::open(Cue::Sector1, RATE, &library).unwrap();
+        let cold = cold.elapsed();
+        let (maps, bytes) = (library.maps(), library.bytes());
+        let warm = std::time::Instant::now();
+        let b = Rig::open(Cue::Sector1, RATE, &library).unwrap();
+        let warm = warm.elapsed();
+        assert_eq!(
+            (library.maps(), library.bytes()),
+            (maps, bytes),
+            "nothing more decoded"
+        );
+        eprintln!("sector1: cold {cold:?}, warm {warm:?}, {} MB", bytes >> 20);
+        assert!(warm < cold, "warm {warm:?} against cold {cold:?}");
+        drop((a, b));
+        assert_eq!(
+            library.bytes(),
+            bytes,
+            "dropping studios frees nothing of the library's"
+        );
     }
 
     #[test]

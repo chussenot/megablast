@@ -18,21 +18,22 @@ glyphon = "0.12.0"
 wgpu = "30.0.0"
 winit = "0.30.13"
 
-# Sonomorph 0.2.0 (tag `0.2.0`), pinned by rev. The build script renders
-# with the studio (`render-advanced`, a C compiler); the game links the
-# mixer and the studio too, to play the sector and boss themes live
-# (docs/AUDIO.md, "Live music"), and plays on Sonomorph's device
-# (`output`: cpal, so ALSA headers on Linux) running the game's own mix,
-# the mixer and the live themes in one callback.
+# Sonomorph after 0.2.0 (main at the `Library` merge), pinned by rev. The
+# build script renders with the studio (`render-advanced`, a C compiler)
+# and embeds the live rigs' files; the game links the mixer and the
+# studio too, to play the sector and boss themes live from one shared
+# sample library (docs/AUDIO.md, "Live music"), and plays on Sonomorph's
+# device (`output`: cpal, so ALSA headers on Linux) running the game's
+# own mix, the mixer and the live themes in one callback.
 [dependencies.sonomorph]
 git = "https://github.com/chussenot/sonomorph.git"
-rev = "1af8a1176c5184346b64722b76a4300e8e318b71"
+rev = "4a7ba200d920397f6c7b611e42074ec2a609aab9"
 features = ["render-advanced", "output"]
 optional = true
 
 [build-dependencies.sonomorph]
 git = "https://github.com/chussenot/sonomorph.git"
-rev = "1af8a1176c5184346b64722b76a4300e8e318b71"
+rev = "4a7ba200d920397f6c7b611e42074ec2a609aab9"
 features = ["render-advanced"]
 optional = true
 
